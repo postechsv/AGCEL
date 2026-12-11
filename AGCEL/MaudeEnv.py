@@ -1,3 +1,4 @@
+import hashlib
 import random
 
 class MaudeEnv():
@@ -8,6 +9,12 @@ class MaudeEnv():
     - G_state: ground state, actual maude term
     - state: abstracted observation (= obs(G_state))
     - actions: list of applicable actions
+    - success: whether the ground state satisfies the goal (computed once per state in reset)
+
+    episode visit set: digests of the ground states entered since the episode started. reset()
+    called by the learner starts an episode and clears it; a step keeps it. With
+    filter_successors on, step_indexed draws among the successors of the chosen rule that are
+    not in it (all of them if none is new). The set itself draws no random number.
 
     action representation:
     - (qtable) obs_act term (label + substitution binding)
@@ -18,6 +25,12 @@ class MaudeEnv():
         self.m = m
         self.goal = m.parseTerm(goal)
         self.init = initializer
+        self.filter_successors = False
+        self.visited = set()
+        self.revisit = False
+        self._stepping = False
+        self._digests = {}
+        self._fresh = None
         self.rules = []
         for rl in m.getRules():
             if not rl.getLabel() == None:
@@ -38,6 +51,17 @@ class MaudeEnv():
             self.G_state = to_state
         self.state = self.obs(self.G_state)
         self.curr_reward = self.get_reward()
+        t = self.m.parseTerm(f'{self.G_state.prettyPrint(0)} |= {self.goal.prettyPrint(0)}')
+        t.reduce()
+        self.success = t.prettyPrint(0) == 'true'
+
+        d = self.digest(self.G_state)
+        if self._stepping:
+            self.revisit = d in self.visited
+        else:
+            self.visited, self.revisit = set(), False
+        self.visited.add(d)
+        self._fresh = None
         
         # compute all applicable rule applications and cache action mask
         self.nbrs = []
@@ -59,7 +83,7 @@ class MaudeEnv():
         next_states = [s for s, a in self.nbrs if a.equal(action)]
         if next_states == []:
             raise Exception("invalid action")
-        obs = self.reset(random.choice(next_states))
+        obs = self._enter(random.choice(next_states))
         return obs, self.curr_reward, self.is_done()
     
 
@@ -78,10 +102,39 @@ class MaudeEnv():
 
 
     def is_done(self):
-        """check if current state satisfies goal or is terminal"""
-        t = self.m.parseTerm(f'{self.G_state.prettyPrint(0)} |= {self.goal.prettyPrint(0)}')
-        t.reduce()
-        return (t.prettyPrint(0) == 'true') or self.nbrs == [] or self.curr_reward > 1e-7
+        """check if current state satisfies goal or is terminal (no applicable rule)"""
+        return self.success or self.nbrs == []
+
+
+    def _enter(self, state):
+        """move to a successor within the current episode"""
+        self._stepping = True
+        try:
+            return self.reset(state)
+        finally:
+            self._stepping = False
+
+
+    def digest(self, term):
+        """digest of a ground state, taken from its reduced form (successors from apply are not reduced)"""
+        p = term.prettyPrint(0)
+        k = hashlib.blake2b(p.encode(), digest_size=16).digest()
+        d = self._digests.get(k)
+        if d is None:
+            if len(self._digests) >= 500000:
+                self._digests.clear()
+            t = self.m.parseTerm(p)
+            t.reduce()
+            d = self._digests[k] = hashlib.blake2b(t.prettyPrint(0).encode(), digest_size=12).digest()
+        return d
+
+
+    def fresh_rules(self):
+        """indices of the rules with at least one successor not visited in this episode"""
+        if self._fresh is None:
+            labels = {self._extract_label(a) for s, a in self.nbrs if self.digest(s) not in self.visited}
+            self._fresh = {i for i, label in enumerate(self.rules) if label in labels and self._action_mask[i]}
+        return self._fresh
     
 
     def get_reward(self):
@@ -116,8 +169,13 @@ class MaudeEnv():
             next_states = [rhs for rhs, _, _, _ in self.G_state.apply(label)]
             if not next_states:
                 raise ValueError(f"Action {label} not applicable")
-            
-        obs = self.reset(random.choice(next_states))
+
+        if self.filter_successors:
+            fresh = [s for s in next_states if self.digest(s) not in self.visited]
+            if fresh:
+                next_states = fresh
+
+        obs = self._enter(random.choice(next_states))
         reward = self.curr_reward
         
         return obs, reward, self.is_done()
