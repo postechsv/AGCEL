@@ -22,7 +22,7 @@ class ReplayBuffer:
     def __init__(self, capacity: int = 10000):
         self.buffer = deque(maxlen=capacity)
 
-    def push(self, state, action, reward, next_state, done, next_mask=None):
+    def push(self, state, action, reward, next_state, done, next_mask=None, success=False):
         self.buffer.append(Experience(state, action, reward, next_state, done, next_mask))
 
     def sample(self, batch_size: int):
@@ -42,10 +42,11 @@ class PrioritizedReplayBuffer:
         self.goal_buffer = deque(maxlen=capacity)
         self.non_goal_buffer = deque(maxlen=capacity)
     
-    def push(self, state, action, reward, next_state, done, next_mask=None):
+    def push(self, state, action, reward, next_state, done, next_mask=None, success=False):
+        """success: the transition entered a goal state; it decides the goal buffer"""
         exp = Experience(state, action, reward, next_state, done, next_mask)
         self.buffer.append(exp)
-        if reward > 0:
+        if success:
             self.goal_buffer.append(exp)
         else:
             self.non_goal_buffer.append(exp)
@@ -85,6 +86,116 @@ class DQN(nn.Module):
     def forward(self, x):
         return self.net(x)
 
+class BehaviorPolicy:
+    """exploration during training: replaces only the greedy branch of epsilon-greedy and may
+    narrow the candidate rules of both branches. The value learner (q_network) is unaffected.
+    name "none": the plain epsilon-greedy of DQNLearner.select_action."""
+    name = 'none'
+    filter = False
+
+    def params(self):
+        return {}
+
+    def candidates(self, env, legal):
+        """the rules both branches choose from; the env's legal mask is what the buffer stores"""
+        if self.filter:
+            fresh = env.fresh_rules()
+            cand = [i for i in legal if i in fresh]
+            return cand or legal
+        return legal
+
+    def greedy(self, learner, env, obs, cand):
+        """the greedy choice among cand: the q_network argmax unless a policy overrides it"""
+        return learner.greedy_action(obs, cand)
+
+    def begin_episode(self, env):
+        pass
+
+    def record(self, obs, action, next_obs, env, done):
+        pass
+
+    def end_episode(self):
+        pass
+
+
+class FilterPolicy(BehaviorPolicy):
+    """candidates: legal rules with a successor not visited in this episode (all legal rules if
+    none); the env draws a successor of the chosen rule among the unvisited ones"""
+    name = 'filter'
+    filter = True
+
+    def begin_episode(self, env):
+        env.filter_successors = True
+
+
+class BonusMaxPolicy(BehaviorPolicy):
+    """tabular BonusMaxRL (Borgarelli et al., OOPSLA 2024, Algorithm 2), keyed by
+    (observation print, rule index): Q = 1 and V = 0 initially; the greedy branch takes the
+    argmax of Q over the candidates, ties broken uniformly by a generator of its own. At the end
+    of an episode the trace is processed backwards: t = V(s, a) + 1, V(s, a) = t, r = 1 / t,
+    Q(s, a) = (1 - alpha) Q(s, a) + alpha max(r, gamma max_a' Q(s', a')) with a' over the rules
+    applicable in s', and max(r, 0) for the last transition. Every action taken is counted,
+    whichever branch chose it."""
+    name = 'bonusmax'
+
+    def __init__(self, seed, alpha=0.2, gamma=0.95, filter=False):
+        self.alpha, self.gamma, self.filter = alpha, gamma, filter
+        self.seed = seed
+        self.rng = random.Random(f'bonusmax/{seed}')
+        self.Q, self.V = {}, {}
+        self.trace = []
+        if filter:
+            self.name = 'filter+bonusmax'
+
+    def params(self):
+        return dict(alpha=self.alpha, gamma=self.gamma, q_init=1.0, rng=f'random.Random("bonusmax/{self.seed}")')
+
+    def begin_episode(self, env):
+        env.filter_successors = self.filter
+        self.trace = []
+
+    def q(self, s, a):
+        return self.Q.get((s, a), 1.0)
+
+    def greedy(self, learner, env, obs, cand):
+        s = obs['state'].prettyPrint(0)
+        vals = [self.q(s, a) for a in cand]
+        top = max(vals)
+        return self.rng.choice([a for a, v in zip(cand, vals) if v == top])
+
+    def record(self, obs, action, next_obs, env, done):
+        nxt = [i for i, on in enumerate(env.action_mask()) if on] if not done else []
+        self.trace.append((obs['state'].prettyPrint(0), action, next_obs['state'].prettyPrint(0), nxt))
+
+    def end_episode(self):
+        n = len(self.trace)
+        for i in range(n - 1, -1, -1):
+            s, a, s2, nxt = self.trace[i]
+            t = self.V.get((s, a), 0) + 1
+            self.V[(s, a)] = t
+            r = 1.0 / t
+            if i < n - 1:
+                target = max(r, self.gamma * max((self.q(s2, b) for b in nxt), default=0.0))
+            else:
+                target = max(r, 0.0)
+            self.Q[(s, a)] = (1 - self.alpha) * self.q(s, a) + self.alpha * target
+        self.trace = []
+
+    def table_size(self):
+        return len(self.V)
+
+
+def make_behavior(name, seed):
+    """behavior policy by name: none | filter | bonusmax | filter+bonusmax"""
+    if name == 'none':
+        return BehaviorPolicy()
+    if name == 'filter':
+        return FilterPolicy()
+    if name in ('bonusmax', 'filter+bonusmax'):
+        return BonusMaxPolicy(seed, filter=name == 'filter+bonusmax')
+    raise ValueError(f'unknown behavior policy {name!r}')
+
+
 class DQNLearner:
     def __init__(self,
                  state_encoder: Callable,
@@ -101,7 +212,8 @@ class DQNLearner:
                  target_update_frequency: int = 50,
                  goal_ratio: float = 0.2,
                  buffer_size: int = 10000,
-                 device: Optional[str] = None):
+                 device: Optional[str] = None,
+                 behavior: Optional[BehaviorPolicy] = None):
         
         self.state_encoder = state_encoder
         self.input_dim = input_dim
@@ -156,6 +268,9 @@ class DQNLearner:
         # the search value takes its max over these, so it depends on the observation only
         self.legal_by_obs = {}
         self.legal_any = set()
+
+        # exploration during training (None: plain epsilon-greedy); set after the networks are built
+        self.behavior = behavior
    
     def _encode(self, state):
         """encode state via the state encoder."""
@@ -203,6 +318,12 @@ class DQNLearner:
         legal_actions = [i for i, valid in enumerate(action_mask) if valid]
         if not legal_actions: return None
 
+        if self.behavior is not None:
+            cand = self.behavior.candidates(env, legal_actions)
+            if random.random() < epsilon:
+                return random.choice(cand)
+            return self.behavior.greedy(self, env, obs, cand)
+
         # epsilon-greedy: choose randomly with prob epsilon, otherwise greedy
         if random.random() < epsilon:
             return random.choice(legal_actions)
@@ -218,8 +339,17 @@ class DQNLearner:
                         masked_q_values[i] = -float('inf')
                 
                 return masked_q_values.argmax().item()
+
+    def greedy_action(self, obs, cand):
+        """argmax of the q_network over the rule indices cand"""
+        with torch.no_grad():
+            state_tensor = self._encode(obs['state']).unsqueeze(0).to(self.device)
+            q_values = self.q_network(state_tensor).squeeze(0)
+            masked_q_values = torch.full_like(q_values, -float('inf'))
+            masked_q_values[cand] = q_values[cand]
+            return masked_q_values.argmax().item()
     
-    def store_experience(self, state, action, reward, next_state, done, next_mask=None):
+    def store_experience(self, state, action, reward, next_state, done, next_mask=None, success=False):
         """store observed trainsition while in replay buffer while training"""
         state_tensor = self._encode(state)
         next_state_tensor = self._encode(next_state) if next_state is not None else torch.zeros_like(state_tensor)
@@ -230,7 +360,8 @@ class DQNLearner:
             reward,
             next_state_tensor,
             done,
-            next_mask
+            next_mask,
+            success
         )
 
     def optimize_model(self, env=None):
@@ -313,6 +444,8 @@ class DQNLearner:
             self.episode_count = episode
             obs = env.reset()
             self._note_legal(obs, env)
+            if self.behavior is not None:
+                self.behavior.begin_episode(env)
             episode_reward = 0.0
             steps = 0  # environment steps actually taken this episode
 
@@ -325,6 +458,8 @@ class DQNLearner:
                 next_obs, reward, done = env.step_indexed(action_idx)
                 self._note_legal(next_obs, env)
                 episode_reward += reward
+                if self.behavior is not None:
+                    self.behavior.record(obs, action_idx, next_obs, env, done)
                 
                 self.store_experience(
                     obs['state'],
@@ -332,7 +467,8 @@ class DQNLearner:
                     reward,
                     next_obs['state'] if not done else None,
                     done,
-                    list(env.action_mask()) if not done else None
+                    list(env.action_mask()) if not done else None,
+                    env.success
                 )
                 
                 if self.training_step % self.update_frequency == 0:
@@ -346,9 +482,12 @@ class DQNLearner:
                 obs = next_obs
                 
                 if done:
-                    if reward == 1.0:
+                    if env.success:
                         success_count += 1
                     break
+
+            if self.behavior is not None:
+                self.behavior.end_episode()
             
             episode_rewards.append(episode_reward)
             episode_lengths.append(steps)
