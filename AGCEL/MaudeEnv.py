@@ -15,6 +15,8 @@ class MaudeEnv():
     called by the learner starts an episode and clears it; a step keeps it. With
     filter_successors on, step_indexed draws among the successors of the chosen rule that are
     not in it (all of them if none is new). The set itself draws no random number.
+    next_successor: when a policy sets it to one successor of the current state, the next
+    step_indexed goes there (no random draw) and clears it.
 
     action representation:
     - (qtable) obs_act term (label + substitution binding)
@@ -31,6 +33,7 @@ class MaudeEnv():
         self._stepping = False
         self._digests = {}
         self._fresh = None
+        self.next_successor = None
         self.rules = []
         for rl in m.getRules():
             if not rl.getLabel() == None:
@@ -169,6 +172,13 @@ class MaudeEnv():
             next_states = [rhs for rhs, _, _, _ in self.G_state.apply(label)]
             if not next_states:
                 raise ValueError(f"Action {label} not applicable")
+
+        if self.next_successor is not None:
+            chosen, self.next_successor = self.next_successor, None
+            if not any(s is chosen for s in next_states):
+                raise ValueError(f"the successor set for the next step is not one of rule {label}")
+            obs = self._enter(chosen)
+            return obs, self.curr_reward, self.is_done()
 
         if self.filter_successors:
             fresh = [s for s in next_states if self.digest(s) not in self.visited]

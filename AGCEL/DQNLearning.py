@@ -117,6 +117,10 @@ class BehaviorPolicy:
     def end_episode(self):
         pass
 
+    def stats(self):
+        """counters of the policy recorded with the run (none by default)"""
+        return None
+
 
 class FilterPolicy(BehaviorPolicy):
     """candidates: legal rules with a successor not visited in this episode (all legal rules if
@@ -130,25 +134,36 @@ class FilterPolicy(BehaviorPolicy):
 
 class BonusMaxPolicy(BehaviorPolicy):
     """tabular BonusMaxRL (Borgarelli et al., OOPSLA 2024, Algorithm 2), keyed by
-    (observation print, rule index): Q = 1 and V = 0 initially; the greedy branch takes the
-    argmax of Q over the candidates, ties broken uniformly by a generator of its own. At the end
-    of an episode the trace is processed backwards: t = V(s, a) + 1, V(s, a) = t, r = 1 / t,
+    (observation print, rule index), or with key "ground" by (ground-state digest, rule index):
+    Q = 1 and V = 0 initially; the greedy branch takes the argmax of Q over the candidates, ties
+    broken uniformly by a generator of its own. At the end of an episode the trace is processed
+    backwards: t = V(s, a) + 1, V(s, a) = t, r = 1 / t,
     Q(s, a) = (1 - alpha) Q(s, a) + alpha max(r, gamma max_a' Q(s', a')) with a' over the rules
-    applicable in s', and max(r, 0) for the last transition. Every action taken is counted,
-    whichever branch chose it."""
+    applicable in s'. The last transition of an episode uses max(r, 0) with truncation "terminal"
+    (Algorithm 2 as written); with truncation "bootstrap" only when the episode ended at a goal
+    state or a dead end, and an episode cut at the step limit bootstraps from s' as every other
+    transition does. Every action taken is counted, whichever branch chose it."""
     name = 'bonusmax'
 
-    def __init__(self, seed, alpha=0.2, gamma=0.95, filter=False):
+    def __init__(self, seed, alpha=0.2, gamma=0.95, filter=False, truncation='terminal', key='obs'):
+        if truncation not in ('terminal', 'bootstrap'):
+            raise ValueError(f'unknown truncation rule {truncation!r}')
+        if key not in ('obs', 'ground'):
+            raise ValueError(f'unknown table key {key!r}')
         self.alpha, self.gamma, self.filter = alpha, gamma, filter
+        self.truncation, self.key = truncation, key
         self.seed = seed
         self.rng = random.Random(f'bonusmax/{seed}')
         self.Q, self.V = {}, {}
         self.trace = []
         if filter:
             self.name = 'filter+bonusmax'
+        if key == 'ground':
+            self.name = 'bonusmax-ground'
 
     def params(self):
-        return dict(alpha=self.alpha, gamma=self.gamma, q_init=1.0, rng=f'random.Random("bonusmax/{self.seed}")')
+        return dict(alpha=self.alpha, gamma=self.gamma, q_init=1.0, rng=f'random.Random("bonusmax/{self.seed}")',
+                    truncation=self.truncation, key=self.key)
 
     def begin_episode(self, env):
         env.filter_successors = self.filter
@@ -157,24 +172,33 @@ class BonusMaxPolicy(BehaviorPolicy):
     def q(self, s, a):
         return self.Q.get((s, a), 1.0)
 
+    def state_key(self, env, o):
+        """the table key of a state: its observation print, or the digest of its ground state"""
+        return env.digest(o['G_state']) if self.key == 'ground' else o['state'].prettyPrint(0)
+
     def greedy(self, learner, env, obs, cand):
-        s = obs['state'].prettyPrint(0)
+        s = self.state_key(env, obs)
         vals = [self.q(s, a) for a in cand]
         top = max(vals)
         return self.rng.choice([a for a, v in zip(cand, vals) if v == top])
 
     def record(self, obs, action, next_obs, env, done):
         nxt = [i for i, on in enumerate(env.action_mask()) if on] if not done else []
-        self.trace.append((obs['state'].prettyPrint(0), action, next_obs['state'].prettyPrint(0), nxt))
+        self.trace.append((self.state_key(env, obs), action, self.state_key(env, next_obs), nxt, done))
+
+    def bootstrap_last(self):
+        """whether the last transition of the trace bootstraps from its s'"""
+        return self.truncation == 'bootstrap' and not self.trace[-1][4]
 
     def end_episode(self):
         n = len(self.trace)
+        boot_last = n > 0 and self.bootstrap_last()
         for i in range(n - 1, -1, -1):
-            s, a, s2, nxt = self.trace[i]
+            s, a, s2, nxt, _ = self.trace[i]
             t = self.V.get((s, a), 0) + 1
             self.V[(s, a)] = t
             r = 1.0 / t
-            if i < n - 1:
+            if i < n - 1 or boot_last:
                 target = max(r, self.gamma * max((self.q(s2, b) for b in nxt), default=0.0))
             else:
                 target = max(r, 0.0)
@@ -185,14 +209,153 @@ class BonusMaxPolicy(BehaviorPolicy):
         return len(self.V)
 
 
-def make_behavior(name, seed):
-    """behavior policy by name: none | filter | bonusmax | filter+bonusmax"""
+class WaypointPolicy(BehaviorPolicy):
+    """tabular WaypointRL (Borgarelli et al., OOPSLA 2024, Algorithms 3-4) with the stage of a ground
+    state p(s) = goalProgress(s) of the model (0 .. goalMax; goalMax is the goal) as the active
+    predicate. Tables Q_p and V_p for every stage below goalMax, keyed by (observation print, rule
+    index); Q = 1, V = 0 initially; the greedy branch takes the argmax of Q_{p(s)} over the
+    candidates, ties broken by a generator of its own; oneTime is false. At the end of an episode the
+    trace (s, a, s', p, p') is processed backwards: t = V_p(s, a) + 1, V_p(s, a) = t, explR = 1 / t;
+    if p = p' the BonusMaxRL update within Q_p (the last transition as by the truncation rule);
+    otherwise progR = 2 if p' > p else 0, finalR = 2 gamma^(i* - i) if the episode entered the goal
+    at transition i* >= i else 0, and Q_p(s, a) = (1 - alpha) Q_p(s, a) + alpha max(explR, gamma (progR + finalR)).
+    The goal ends an episode, so reaching the final predicate is the transition into the goal and the
+    goal stage never chooses an action."""
+    name = 'waypoint'
+
+    def __init__(self, seed, alpha=0.2, gamma=0.95, truncation='bootstrap'):
+        if truncation not in ('terminal', 'bootstrap'):
+            raise ValueError(f'unknown truncation rule {truncation!r}')
+        self.alpha, self.gamma, self.truncation, self.seed = alpha, gamma, truncation, seed
+        self.rng = random.Random(f'waypoint/{seed}')
+        self.Q, self.V = {}, {}
+        self.trace, self.stage_of, self.top = [], {}, None
+        self.transitions = {}   # (p, p') -> number of training transitions
+
+    def params(self):
+        return dict(alpha=self.alpha, gamma=self.gamma, q_init=1.0, rng=f'random.Random("waypoint/{self.seed}")',
+                    truncation=self.truncation, key='obs', stage='goalProgress', goal_stage=self.top,
+                    prog_reward=2.0, final_reward=2.0, one_time=False)
+
+    def stage(self, env, g):
+        """goalProgress of the ground state g, cached by its digest"""
+        d = env.digest(g)
+        p = self.stage_of.get(d)
+        if p is None:
+            t = env.m.parseTerm(f'goalProgress({g.prettyPrint(0)})')
+            t.reduce()
+            p = self.stage_of[d] = t.toInt()
+        return p
+
+    def begin_episode(self, env):
+        if self.top is None:
+            t = env.m.parseTerm('goalMax')
+            if t is None or env.m.parseTerm('goalProgress(init)') is None:
+                raise ValueError('waypoint: the module does not define goalProgress and goalMax')
+            t.reduce()
+            self.top = t.toInt()
+        env.filter_successors = False
+        self.trace = []
+
+    def q(self, p, s, a):
+        return self.Q.get((p, s, a), 1.0)
+
+    def greedy(self, learner, env, obs, cand):
+        p, s = self.stage(env, obs['G_state']), obs['state'].prettyPrint(0)
+        vals = [self.q(p, s, a) for a in cand]
+        top = max(vals)
+        return self.rng.choice([a for a, v in zip(cand, vals) if v == top])
+
+    def record(self, obs, action, next_obs, env, done):
+        nxt = [i for i, on in enumerate(env.action_mask()) if on] if not done else []
+        p, p2 = self.stage(env, obs['G_state']), self.stage(env, next_obs['G_state'])
+        self.transitions[(p, p2)] = self.transitions.get((p, p2), 0) + 1
+        self.trace.append((obs['state'].prettyPrint(0), action, next_obs['state'].prettyPrint(0), p, p2, nxt, done))
+
+    def end_episode(self):
+        n = len(self.trace)
+        reached = next((i for i, x in enumerate(self.trace) if x[4] == self.top), None)
+        boot_last = n > 0 and self.truncation == 'bootstrap' and not self.trace[-1][6]
+        for i in range(n - 1, -1, -1):
+            s, a, s2, p, p2, nxt, _ = self.trace[i]
+            t = self.V.get((p, s, a), 0) + 1
+            self.V[(p, s, a)] = t
+            r = 1.0 / t
+            if p == p2:
+                if i < n - 1 or boot_last:
+                    target = max(r, self.gamma * max((self.q(p, s2, b) for b in nxt), default=0.0))
+                else:
+                    target = max(r, 0.0)
+            else:
+                prog = 2.0 if p2 > p else 0.0
+                final = 2.0 * self.gamma ** (reached - i) if reached is not None and i <= reached else 0.0
+                target = max(r, self.gamma * (prog + final))
+            self.Q[(p, s, a)] = (1 - self.alpha) * self.q(p, s, a) + self.alpha * target
+        self.trace = []
+
+    def table_size(self):
+        return {str(p): sum(1 for k in self.V if k[0] == p) for p in sorted({k[0] for k in self.V})}
+
+    def stats(self):
+        return {f'{p}->{q}': c for (p, q), c in sorted(self.transitions.items())}
+
+
+class NoveltyGroundPolicy(BehaviorPolicy):
+    """diagnostic, not a method: global counts N(g) of the ground-state digests entered in training
+    (the initial state of every episode included); the greedy branch goes to a successor, among those
+    of the candidate rules, with the smallest N, ties broken by a generator of its own, and the env
+    steps to that successor (MaudeEnv.next_successor). The action stored is the index of its rule.
+    The epsilon branch is unchanged."""
+    name = 'novelty-ground'
+
+    def __init__(self, seed):
+        self.seed = seed
+        self.rng = random.Random(f'novelty/{seed}')
+        self.N = {}
+
+    def params(self):
+        return dict(rng=f'random.Random("novelty/{self.seed}")', count='ground-state digests entered in training')
+
+    def begin_episode(self, env):
+        env.filter_successors = False
+        d = env.digest(env.G_state)
+        self.N[d] = self.N.get(d, 0) + 1
+
+    def greedy(self, learner, env, obs, cand):
+        by_label = {}
+        for i in cand:
+            by_label.setdefault(env.rules[i], i)   # a label's first candidate index (labels may repeat)
+        succ = [(by_label[lab], s) for s, a in env.nbrs for lab in (env._extract_label(a),) if lab in by_label]
+        if not succ:   # no successor listed for the candidates: the env draws as for the epsilon branch
+            return self.rng.choice(cand)
+        counts = [self.N.get(env.digest(s), 0) for _, s in succ]
+        low = min(counts)
+        i, s = self.rng.choice([x for x, c in zip(succ, counts) if c == low])
+        env.next_successor = s
+        return i
+
+    def record(self, obs, action, next_obs, env, done):
+        d = env.digest(env.G_state)
+        self.N[d] = self.N.get(d, 0) + 1
+
+    def table_size(self):
+        return len(self.N)
+
+
+def make_behavior(name, seed, truncation='terminal'):
+    """behavior policy by name: none | filter | bonusmax | filter+bonusmax | bonusmax-ground | waypoint |
+    novelty-ground; truncation (terminal | bootstrap) is the last-transition rule of the tabular ones"""
     if name == 'none':
         return BehaviorPolicy()
     if name == 'filter':
         return FilterPolicy()
-    if name in ('bonusmax', 'filter+bonusmax'):
-        return BonusMaxPolicy(seed, filter=name == 'filter+bonusmax')
+    if name in ('bonusmax', 'filter+bonusmax', 'bonusmax-ground'):
+        return BonusMaxPolicy(seed, filter=name == 'filter+bonusmax', truncation=truncation,
+                              key='ground' if name == 'bonusmax-ground' else 'obs')
+    if name == 'waypoint':
+        return WaypointPolicy(seed, truncation=truncation)
+    if name == 'novelty-ground':
+        return NoveltyGroundPolicy(seed)
     raise ValueError(f'unknown behavior policy {name!r}')
 
 
@@ -213,7 +376,8 @@ class DQNLearner:
                  goal_ratio: float = 0.2,
                  buffer_size: int = 10000,
                  device: Optional[str] = None,
-                 behavior: Optional[BehaviorPolicy] = None):
+                 behavior: Optional[BehaviorPolicy] = None,
+                 behavior_epsilon: Optional[float] = None):
         
         self.state_encoder = state_encoder
         self.input_dim = input_dim
@@ -271,6 +435,9 @@ class DQNLearner:
 
         # exploration during training (None: plain epsilon-greedy); set after the networks are built
         self.behavior = behavior
+        # epsilon of action selection in training: the schedule, or this constant when set
+        self.behavior_epsilon = behavior_epsilon
+        self.ep_epsilon = []   # the epsilon applied in each training episode
    
     def _encode(self, state):
         """encode state via the state encoder."""
@@ -310,8 +477,7 @@ class DQNLearner:
 
         # compute epsilon
         if epsilon is None:
-            epsilon = self.epsilon_end + (self.epsilon_start - self.epsilon_end) * \
-               np.exp(-self.epsilon_decay * self.episode_count)
+            epsilon = self.current_epsilon()
         
         # look up action mask
         action_mask = env.action_mask()
@@ -339,6 +505,13 @@ class DQNLearner:
                         masked_q_values[i] = -float('inf')
                 
                 return masked_q_values.argmax().item()
+
+    def current_epsilon(self):
+        """the epsilon of action selection: behavior_epsilon when set, else the schedule at episode_count"""
+        if self.behavior_epsilon is not None:
+            return self.behavior_epsilon
+        return self.epsilon_end + (self.epsilon_start - self.epsilon_end) * \
+            np.exp(-self.epsilon_decay * self.episode_count)
 
     def greedy_action(self, obs, cand):
         """argmax of the q_network over the rule indices cand"""
@@ -442,6 +615,7 @@ class DQNLearner:
                 print(f'    Ep {episode:5d} | eps={eps:.3f} | buf={len(self.replay_buffer):5d} | goal={n_goals:4d} | steps={avg_steps:6.1f} | loss={recent_loss:.4f}')
 
             self.episode_count = episode
+            self.ep_epsilon.append(self.current_epsilon())
             obs = env.reset()
             self._note_legal(obs, env)
             if self.behavior is not None:
