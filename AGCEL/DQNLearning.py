@@ -359,6 +359,45 @@ def make_behavior(name, seed, truncation='terminal'):
     raise ValueError(f'unknown behavior policy {name!r}')
 
 
+class StartPolicy:
+    """where a training episode starts (exploration side: it changes only the episode starts).
+    observe(env) after every ground state entered in training: a new digest that is neither a goal state nor a
+    dead end is added to the archive (its print), and marked eligible when keep is None or keep(env, digest).
+    choose(env) at every episode start: with an empty eligible set the start is init (no random number);
+    otherwise with probability p a uniform eligible entry (reduced), else init. Own generator
+    random.Random("start/<seed>")."""
+
+    def __init__(self, p, seed, keep=None, name='archive'):
+        self.p, self.seed, self.keep, self.name = p, seed, keep, name
+        self.rng = random.Random(f'start/{seed}')
+        self.seen, self.archive, self.eligible = set(), [], []
+        self.ep_start, self.ep_archive, self.ep_eligible = [], [], []
+
+    def observe(self, env):
+        if env.success or not env.nbrs:
+            return
+        d = env.digest(env.G_state)
+        if d in self.seen:
+            return
+        self.seen.add(d)
+        self.archive.append(env.G_state.prettyPrint(0))
+        if self.keep is None or self.keep(env, d):
+            self.eligible.append(len(self.archive) - 1)
+
+    def choose(self, env):
+        self.ep_archive.append(len(self.archive)); self.ep_eligible.append(len(self.eligible))
+        if not self.eligible or self.rng.random() >= self.p:
+            self.ep_start.append(0)
+            return None
+        t = env.m.parseTerm(self.archive[self.eligible[self.rng.randrange(len(self.eligible))]])
+        t.reduce()
+        self.ep_start.append(1)
+        return t
+
+    def params(self):
+        return dict(name=self.name, p=self.p, rng=f'random.Random("start/{self.seed}")', filter=self.keep is not None)
+
+
 class DQNLearner:
     def __init__(self,
                  state_encoder: Callable,
@@ -438,6 +477,7 @@ class DQNLearner:
         # epsilon of action selection in training: the schedule, or this constant when set
         self.behavior_epsilon = behavior_epsilon
         self.ep_epsilon = []   # the epsilon applied in each training episode
+        self.start = None   # StartPolicy: where training episodes start (None: init)
    
     def _encode(self, state):
         """encode state via the state encoder."""
@@ -585,6 +625,15 @@ class DQNLearner:
             target_param.data.copy_(self.tau * param.data + (1.0 - self.tau) * target_param.data)
     
     def train(self, env, n_episodes: int, max_steps: int = 10000):
+        if self.start is None:
+            return self._train(env, n_episodes, max_steps)
+        env.start_policy = self.start   # episode starts come from the start policy during training only
+        try:
+            return self._train(env, n_episodes, max_steps)
+        finally:
+            env.start_policy = None
+
+    def _train(self, env, n_episodes: int, max_steps: int = 10000):
         print('  Hyperparameters')
         print(f'    lr            : {self.learning_rate}')
         print(f'    gamma         : {self.gamma}')
@@ -618,6 +667,8 @@ class DQNLearner:
             self.ep_epsilon.append(self.current_epsilon())
             obs = env.reset()
             self._note_legal(obs, env)
+            if self.start is not None:
+                self.start.observe(env)
             if self.behavior is not None:
                 self.behavior.begin_episode(env)
             episode_reward = 0.0
@@ -631,6 +682,8 @@ class DQNLearner:
                 
                 next_obs, reward, done = env.step_indexed(action_idx)
                 self._note_legal(next_obs, env)
+                if self.start is not None:
+                    self.start.observe(env)
                 episode_reward += reward
                 if self.behavior is not None:
                     self.behavior.record(obs, action_idx, next_obs, env, done)

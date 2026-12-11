@@ -17,11 +17,15 @@ class MaudeEnv():
     not in it (all of them if none is new). The set itself draws no random number.
     next_successor: when a policy sets it to one successor of the current state, the next
     step_indexed goes there (no random draw) and clears it.
+    start_policy: when set, reset() without a state asks start_policy.choose(self) for the
+    episode start (None: init).
 
     action representation:
     - (qtable) obs_act term (label + substitution binding)
     - (DQN) rule index (0 ~ len(rules)-1)
     """
+
+    start_policy = None
 
     def __init__(self, m, goal, initializer):
         self.m = m
@@ -48,6 +52,8 @@ class MaudeEnv():
         (return) obs {G_state, state, actions}
         """
 
+        if to_state is None and self.start_policy is not None:
+            to_state = self.start_policy.choose(self)
         if to_state == None:
             self.G_state = self.m.parseTerm(self.init())
         else:
