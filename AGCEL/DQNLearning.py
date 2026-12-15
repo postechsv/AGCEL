@@ -476,6 +476,7 @@ class DQNLearner:
         self.training_step = 0
         self.episode_count = 0
         self.loss_history = []
+        self.scheduler_step_calls = 0   # calls of scheduler.step during training
         
         # cache for value function lookup during search
         self.value_cache = {}
@@ -668,15 +669,15 @@ class DQNLearner:
         success_count = 0
 
         for episode in range(n_episodes):
+            self.episode_count = episode
             # print progress every 50 episodes
             if episode % 50 == 0:
-                eps = self.epsilon_end + (self.epsilon_start - self.epsilon_end) * np.exp(-self.epsilon_decay * episode)
+                eps = self.current_epsilon()   # the epsilon applied in this episode
                 n_goals = len(self.replay_buffer.goal_buffer)
                 recent_loss = np.mean(self.loss_history[-50:]) if len(self.loss_history) > 50 else 0
                 avg_steps = np.mean(episode_lengths[-50:]) if episode_lengths else 0
                 print(f'    Ep {episode:5d} | eps={eps:.3f} | buf={len(self.replay_buffer):5d} | goal={n_goals:4d} | steps={avg_steps:6.1f} | loss={recent_loss:.4f}')
 
-            self.episode_count = episode
             self.ep_epsilon.append(self.current_epsilon())
             obs = env.reset()
             self._note_legal(obs, env)
@@ -734,6 +735,7 @@ class DQNLearner:
 
             if len(self.loss_history) >= 100 and episode % 50 == 0:
                 recent_avg_loss = np.mean(self.loss_history[-100:])
+                self.scheduler_step_calls += 1
                 self.scheduler.step(recent_avg_loss)
         
         self.diagnose_buffer()
@@ -789,6 +791,15 @@ class DQNLearner:
         V.needs_obs = True
         return V
     
+    def hyperparameters(self):
+        """every constructor value in use (behavior_epsilon as set now; buffer_size is the replay capacity)"""
+        return dict(input_dim=self.input_dim, num_actions=self.num_actions, learning_rate=self.learning_rate,
+                    gamma=self.gamma, tau=self.tau, epsilon_start=self.epsilon_start, epsilon_end=self.epsilon_end,
+                    epsilon_decay=self.epsilon_decay, batch_size=self.batch_size, update_frequency=self.update_frequency,
+                    target_update_frequency=self.target_update_frequency, goal_ratio=self.goal_ratio,
+                    buffer_size=self.replay_buffer.buffer.maxlen, device=str(self.device),
+                    behavior_epsilon=self.behavior_epsilon)
+
     def save(self, path: str):
         checkpoint = {
             'q_network_state_dict': self.q_network.state_dict(),
@@ -799,16 +810,7 @@ class DQNLearner:
             'loss_history': self.loss_history,
             'legal_by_obs': {k: sorted(v) for k, v in self.legal_by_obs.items()},
             'legal_any': sorted(self.legal_any),
-            'hyperparameters': {
-                'input_dim': self.input_dim,
-                'num_actions': self.num_actions,
-                'gamma': self.gamma,
-                'tau': self.tau,
-                'epsilon_start': self.epsilon_start,
-                'epsilon_end': self.epsilon_end,
-                'epsilon_decay': self.epsilon_decay,
-                'batch_size': self.batch_size
-            }
+            'hyperparameters': self.hyperparameters()
         }
         torch.save(checkpoint, path)
     
