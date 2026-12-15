@@ -367,18 +367,20 @@ class NoveltyGroundPolicy(BehaviorPolicy):
         return len(self.N)
 
 
-def make_behavior(name, seed, truncation='terminal'):
+def make_behavior(name, seed, truncation=None):
     """behavior policy by name: none | filter | bonusmax | filter+bonusmax | bonusmax-ground | waypoint |
-    novelty-ground; truncation (terminal | bootstrap) is the last-transition rule of the tabular ones"""
+    novelty-ground; truncation (terminal | bootstrap) is the last-transition rule of the tabular ones,
+    passed only when given (None: each policy's own default, terminal for BonusMaxRL, bootstrap for WaypointRL)"""
+    rule = {} if truncation is None else dict(truncation=truncation)
     if name == 'none':
         return BehaviorPolicy()
     if name == 'filter':
         return FilterPolicy()
     if name in ('bonusmax', 'filter+bonusmax', 'bonusmax-ground'):
-        return BonusMaxPolicy(seed, filter=name == 'filter+bonusmax', truncation=truncation,
-                              key='ground' if name == 'bonusmax-ground' else 'obs')
+        return BonusMaxPolicy(seed, filter=name == 'filter+bonusmax', key='ground' if name == 'bonusmax-ground' else 'obs',
+                              **rule)
     if name == 'waypoint':
-        return WaypointPolicy(seed, truncation=truncation)
+        return WaypointPolicy(seed, **rule)
     if name == 'novelty-ground':
         return NoveltyGroundPolicy(seed)
     raise ValueError(f'unknown behavior policy {name!r}')
