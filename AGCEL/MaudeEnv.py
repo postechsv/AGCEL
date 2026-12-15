@@ -17,6 +17,7 @@ class MaudeEnv():
     not in it (all of them if none is new). The set itself draws no random number.
     next_successor: when a policy sets it to one successor of the current state, the next
     step_indexed goes there (no random draw) and clears it.
+    Both change the successor distribution; DQNLearner sets them only with successor_choice "policy".
     start_policy: when set, reset() without a state asks start_policy.choose(self) for the
     episode start (None: init).
     rng: the generator of the successor draws of step and step_indexed (default: the random

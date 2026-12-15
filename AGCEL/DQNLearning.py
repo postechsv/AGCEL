@@ -101,10 +101,19 @@ class DQN(nn.Module):
 
 class BehaviorPolicy:
     """exploration during training: replaces only the greedy branch of epsilon-greedy and may
-    narrow the candidate rules of both branches. The value learner (q_network) is unaffected.
+    narrow the candidate rules of both branches. A policy chooses rule indices only.
+    successor_choice (set by DQNLearner): "env" (default) leaves the successor of the chosen rule
+    to the environment's uniform draw, so the transitions stored for the value learner follow the
+    model's P(s'|s,a); "policy" lets filter and novelty-ground choose or narrow the successor as
+    well (the behavior of earlier versions, kept to reproduce their runs).
     name "none": the plain epsilon-greedy of DQNLearner.select_action."""
     name = 'none'
     filter = False
+    successor_choice = 'env'
+
+    def policy_successor(self):
+        """whether this policy may choose or narrow the successor drawn for its rule"""
+        return self.successor_choice == 'policy'
 
     def params(self):
         return {}
@@ -137,12 +146,13 @@ class BehaviorPolicy:
 
 class FilterPolicy(BehaviorPolicy):
     """candidates: legal rules with a successor not visited in this episode (all legal rules if
-    none); the env draws a successor of the chosen rule among the unvisited ones"""
+    none). With successor_choice "env" the environment then draws the successor of the chosen rule
+    uniformly among all of its successors; with "policy" it draws among the unvisited ones."""
     name = 'filter'
     filter = True
 
     def begin_episode(self, env):
-        env.filter_successors = True
+        env.filter_successors = self.policy_successor()
 
 
 class BonusMaxPolicy(BehaviorPolicy):
@@ -179,7 +189,7 @@ class BonusMaxPolicy(BehaviorPolicy):
                     truncation=self.truncation, key=self.key)
 
     def begin_episode(self, env):
-        env.filter_successors = self.filter
+        env.filter_successors = self.filter and self.policy_successor()
         self.trace = []
 
     def q(self, s, a):
@@ -315,10 +325,11 @@ class WaypointPolicy(BehaviorPolicy):
 
 class NoveltyGroundPolicy(BehaviorPolicy):
     """diagnostic, not a method: global counts N(g) of the ground-state digests entered in training
-    (the initial state of every episode included); the greedy branch goes to a successor, among those
-    of the candidate rules, with the smallest N, ties broken by a generator of its own, and the env
-    steps to that successor (MaudeEnv.next_successor). The action stored is the index of its rule.
-    The epsilon branch is unchanged."""
+    (the initial state of every episode included); the greedy branch picks, among the successors
+    listed for the candidate rules, one with the smallest N (ties broken by a generator of its own)
+    and returns the index of its rule. With successor_choice "env" the environment then draws the
+    successor of that rule uniformly; with "policy" it steps to the picked successor
+    (MaudeEnv.next_successor). The epsilon branch is unchanged."""
     name = 'novelty-ground'
 
     def __init__(self, seed):
@@ -344,7 +355,8 @@ class NoveltyGroundPolicy(BehaviorPolicy):
         counts = [self.N.get(env.digest(s), 0) for _, s in succ]
         low = min(counts)
         i, s = self.rng.choice([x for x, c in zip(succ, counts) if c == low])
-        env.next_successor = s
+        if self.policy_successor():
+            env.next_successor = s
         return i
 
     def record(self, obs, action, next_obs, env, done):
@@ -445,7 +457,8 @@ class DQNLearner:
                  behavior_epsilon: Optional[float] = None,
                  act_rng=None,
                  replay_rng=None,
-                 lr_schedule: str = 'plateau'):
+                 lr_schedule: str = 'plateau',
+                 successor_choice: str = 'env'):
         
         self.state_encoder = state_encoder
         self.input_dim = input_dim
@@ -474,6 +487,11 @@ class DQNLearner:
         if lr_schedule not in ('plateau', 'none'):
             raise ValueError(f'lr_schedule must be "plateau" or "none", got {lr_schedule!r}')
         self.lr_schedule = lr_schedule
+        # successor_choice "env": a behavior policy chooses rule indices only and the environment draws the
+        # successor uniformly; "policy": filter and novelty-ground may choose or narrow the successor (earlier versions)
+        if successor_choice not in ('env', 'policy'):
+            raise ValueError(f'successor_choice must be "env" or "policy", got {successor_choice!r}')
+        self.successor_choice = successor_choice
         self.scheduler = optim.lr_scheduler.ReduceLROnPlateau(
             self.optimizer, mode='min', factor=0.5, patience=50, min_lr=1e-5
         ) if lr_schedule == 'plateau' else None
@@ -704,6 +722,8 @@ class DQNLearner:
                 print(f'    Ep {episode:5d} | eps={eps:.3f} | buf={len(self.replay_buffer):5d} | goal={n_goals:4d} | steps={avg_steps:6.1f} | loss={recent_loss:.4f}')
 
             self.ep_epsilon.append(self.current_epsilon())
+            if self.behavior is not None:
+                self.behavior.successor_choice = self.successor_choice
             obs = env.reset()
             self._note_legal(obs, env)
             if self.start is not None:
@@ -829,7 +849,8 @@ class DQNLearner:
                     epsilon_decay=self.epsilon_decay, batch_size=self.batch_size, update_frequency=self.update_frequency,
                     target_update_frequency=self.target_update_frequency, goal_ratio=self.goal_ratio,
                     buffer_size=self.replay_buffer.buffer.maxlen, device=str(self.device),
-                    behavior_epsilon=self.behavior_epsilon, lr_schedule=self.lr_schedule)
+                    behavior_epsilon=self.behavior_epsilon, lr_schedule=self.lr_schedule,
+                    successor_choice=self.successor_choice)
 
     def save(self, path: str):
         checkpoint = {
