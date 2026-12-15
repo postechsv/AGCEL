@@ -169,6 +169,10 @@ class MaudeEnv():
         take action step by rule index (for DQN)
         (arg) action_idx: index of self.rules -> applicable as self.rules[action_idx]
         (return) tuple (obs, reward, done) as result of selected action
+
+        An action is a rule index, not a rule match. When the rule has several matches, one successor is
+        drawn uniformly (self.rng), so a Q value learned for the action estimates the mean over the
+        matches, not the best match.
         """
 
         if action_idx >= len(self.rules):

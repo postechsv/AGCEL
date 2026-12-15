@@ -37,6 +37,11 @@ class PrioritizedReplayBuffer:
     replay buffer that separates goal/non-goal buffer
     that ensures goal experiences are sampled frequently (above certain ratio)
     rng: the generator of the samples (default: the random module)
+
+    Goal transitions are oversampled up to goal_ratio of a batch, without importance weights. This is
+    deliberate: it keeps sparse goal rewards visible in the updates. Under aliased observations the
+    replay distribution, not the visit distribution, defines what Q converges to; the value is used to
+    rank states, not as a calibrated estimate.
     """
 
     def __init__(self, capacity: int = 10000, rng=random):
@@ -407,6 +412,19 @@ class StartPolicy:
 
 
 class DQNLearner:
+    """
+    Double DQN over rule-index actions, with masked bootstrap targets.
+
+    Random streams: act_rng (action selection and its epsilon test) and replay_rng (replay samples)
+    default to the random module, which MaudeEnv also uses for successor draws by default. This shared
+    mode is the default so that past runs reproduce. Giving each of them, and MaudeEnv.rng, a generator
+    of its own separates successor draws, action selection and replay, so that learner settings do not
+    change the trajectory when the action rule does not depend on Q.
+
+    Legal sets: the training target takes the max over the rules legal in the next state (its action
+    mask); the per-obs readout of get_value_function takes the max over the rules seen legal for the
+    observation in training. Both read only outputs that training has updated.
+    """
     def __init__(self,
                  state_encoder: Callable,
                  input_dim: int,
