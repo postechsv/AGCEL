@@ -749,7 +749,10 @@ class DQNLearner:
         interface and ignored.
         readout "per-obs": max Q over the rules that were applicable, during training, in some
         state with this observation (unseen observation: rules applicable in any training state).
-        readout "all": max Q over every output.
+        This reads the learned Q.
+        readout "all": max Q over every output, including outputs of rules never applicable to
+        this observation in training, which no update has fitted for it; such an output can be
+        the max. It is kept to reproduce and diagnose results recorded with it.
         Each returned V has its own cache, kept in self.value_cache.
         """
         if readout not in READOUTS:
