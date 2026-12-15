@@ -19,14 +19,15 @@ Experience = namedtuple('Experience',
 READOUTS = ('per-obs', 'all')
 
 class ReplayBuffer:
-    def __init__(self, capacity: int = 10000):
+    def __init__(self, capacity: int = 10000, rng=random):
         self.buffer = deque(maxlen=capacity)
+        self.rng = rng   # generator of the samples (default: the random module)
 
     def push(self, state, action, reward, next_state, done, next_mask=None, success=False):
         self.buffer.append(Experience(state, action, reward, next_state, done, next_mask))
 
     def sample(self, batch_size: int):
-        return [self.buffer[i] for i in random.sample(range(len(self.buffer)), batch_size)]
+        return [self.buffer[i] for i in self.rng.sample(range(len(self.buffer)), batch_size)]
 
     def __len__(self):
         return len(self.buffer)
@@ -35,9 +36,11 @@ class PrioritizedReplayBuffer:
     """
     replay buffer that separates goal/non-goal buffer
     that ensures goal experiences are sampled frequently (above certain ratio)
+    rng: the generator of the samples (default: the random module)
     """
 
-    def __init__(self, capacity: int = 10000):
+    def __init__(self, capacity: int = 10000, rng=random):
+        self.rng = rng
         self.buffer = deque(maxlen=capacity)
         self.goal_buffer = deque(maxlen=capacity)
         self.non_goal_buffer = deque(maxlen=capacity)
@@ -51,11 +54,10 @@ class PrioritizedReplayBuffer:
         else:
             self.non_goal_buffer.append(exp)
 
-    @staticmethod
-    def _draw(buf, k):
+    def _draw(self, buf, k):
         """k distinct entries of buf drawn by index: the same random numbers and entries as
-        random.sample(list(buf), k), without copying the buffer"""
-        return [buf[i] for i in random.sample(range(len(buf)), k)]
+        rng.sample(list(buf), k), without copying the buffer"""
+        return [buf[i] for i in self.rng.sample(range(len(buf)), k)]
 
     def sample(self, batch_size: int, goal_ratio: float = 0.2):
         """
@@ -422,7 +424,9 @@ class DQNLearner:
                  buffer_size: int = 10000,
                  device: Optional[str] = None,
                  behavior: Optional[BehaviorPolicy] = None,
-                 behavior_epsilon: Optional[float] = None):
+                 behavior_epsilon: Optional[float] = None,
+                 act_rng=None,
+                 replay_rng=None):
         
         self.state_encoder = state_encoder
         self.input_dim = input_dim
@@ -463,7 +467,10 @@ class DQNLearner:
         self.target_update_frequency = target_update_frequency
         self.goal_ratio = goal_ratio
         
-        self.replay_buffer = PrioritizedReplayBuffer(buffer_size)
+        # generators of action selection (epsilon draws included) and of replay samples; None: the
+        # random module, the stream the env's successor draws also use by default
+        self.act_rng = random if act_rng is None else act_rng
+        self.replay_buffer = PrioritizedReplayBuffer(buffer_size, rng=random if replay_rng is None else replay_rng)
 
         # training status
         self.training_step = 0
@@ -532,13 +539,13 @@ class DQNLearner:
 
         if self.behavior is not None:
             cand = self.behavior.candidates(env, legal_actions)
-            if random.random() < epsilon:
-                return random.choice(cand)
+            if self.act_rng.random() < epsilon:
+                return self.act_rng.choice(cand)
             return self.behavior.greedy(self, env, obs, cand)
 
         # epsilon-greedy: choose randomly with prob epsilon, otherwise greedy
-        if random.random() < epsilon:
-            return random.choice(legal_actions)
+        if self.act_rng.random() < epsilon:
+            return self.act_rng.choice(legal_actions)
         else:
             with torch.no_grad():
                 state_tensor = self._encode(obs['state']).unsqueeze(0).to(self.device)

@@ -19,6 +19,8 @@ class MaudeEnv():
     step_indexed goes there (no random draw) and clears it.
     start_policy: when set, reset() without a state asks start_policy.choose(self) for the
     episode start (None: init).
+    rng: the generator of the successor draws of step and step_indexed (default: the random
+    module, the stream shared with the learner).
 
     action representation:
     - (qtable) obs_act term (label + substitution binding)
@@ -38,6 +40,7 @@ class MaudeEnv():
         self._digests = {}
         self._fresh = None
         self.next_successor = None
+        self.rng = random
         self.rules = []
         for rl in m.getRules():
             if not rl.getLabel() == None:
@@ -92,7 +95,7 @@ class MaudeEnv():
         next_states = [s for s, a in self.nbrs if a.equal(action)]
         if next_states == []:
             raise Exception("invalid action")
-        obs = self._enter(random.choice(next_states))
+        obs = self._enter(self.rng.choice(next_states))
         return obs, self.curr_reward, self.is_done()
     
 
@@ -191,7 +194,7 @@ class MaudeEnv():
             if fresh:
                 next_states = fresh
 
-        obs = self._enter(random.choice(next_states))
+        obs = self._enter(self.rng.choice(next_states))
         reward = self.curr_reward
         
         return obs, reward, self.is_done()
