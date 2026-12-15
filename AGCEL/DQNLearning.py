@@ -426,7 +426,8 @@ class DQNLearner:
                  behavior: Optional[BehaviorPolicy] = None,
                  behavior_epsilon: Optional[float] = None,
                  act_rng=None,
-                 replay_rng=None):
+                 replay_rng=None,
+                 lr_schedule: str = 'plateau'):
         
         self.state_encoder = state_encoder
         self.input_dim = input_dim
@@ -450,9 +451,15 @@ class DQNLearner:
         self.target_network.eval()
         
         self.optimizer = optim.Adam(self.q_network.parameters(), lr=learning_rate)
+        # lr_schedule "plateau": ReduceLROnPlateau on the mean loss, stepped every 50 episodes once 100 losses exist;
+        # "none": no scheduler is created and the learning rate stays fixed
+        if lr_schedule not in ('plateau', 'none'):
+            raise ValueError(f'lr_schedule must be "plateau" or "none", got {lr_schedule!r}')
+        self.lr_schedule = lr_schedule
         self.scheduler = optim.lr_scheduler.ReduceLROnPlateau(
             self.optimizer, mode='min', factor=0.5, patience=50, min_lr=1e-5
-        )
+        ) if lr_schedule == 'plateau' else None
+        self.lr_reductions = 0   # scheduler steps that lowered the learning rate
         
         # hyperparameters
         self.learning_rate = learning_rate
@@ -733,10 +740,13 @@ class DQNLearner:
             episode_rewards.append(episode_reward)
             episode_lengths.append(steps)
 
-            if len(self.loss_history) >= 100 and episode % 50 == 0:
+            if self.scheduler is not None and len(self.loss_history) >= 100 and episode % 50 == 0:
                 recent_avg_loss = np.mean(self.loss_history[-100:])
                 self.scheduler_step_calls += 1
+                lr_before = self.optimizer.param_groups[0]['lr']
                 self.scheduler.step(recent_avg_loss)
+                if self.optimizer.param_groups[0]['lr'] < lr_before:
+                    self.lr_reductions += 1
         
         self.diagnose_buffer()
         print('  Training completed')
@@ -801,7 +811,7 @@ class DQNLearner:
                     epsilon_decay=self.epsilon_decay, batch_size=self.batch_size, update_frequency=self.update_frequency,
                     target_update_frequency=self.target_update_frequency, goal_ratio=self.goal_ratio,
                     buffer_size=self.replay_buffer.buffer.maxlen, device=str(self.device),
-                    behavior_epsilon=self.behavior_epsilon)
+                    behavior_epsilon=self.behavior_epsilon, lr_schedule=self.lr_schedule)
 
     def save(self, path: str):
         checkpoint = {
@@ -813,7 +823,8 @@ class DQNLearner:
             'loss_history': self.loss_history,
             'legal_by_obs': {k: sorted(v) for k, v in self.legal_by_obs.items()},
             'legal_any': sorted(self.legal_any),
-            'hyperparameters': self.hyperparameters()
+            'hyperparameters': self.hyperparameters(),
+            'lr_reductions': self.lr_reductions
         }
         torch.save(checkpoint, path)
     
@@ -828,6 +839,7 @@ class DQNLearner:
         self.loss_history = checkpoint['loss_history']
         self.legal_by_obs = {k: set(v) for k, v in checkpoint.get('legal_by_obs', {}).items()}
         self.legal_any = set(checkpoint.get('legal_any', []))
+        self.lr_reductions = checkpoint.get('lr_reductions', 0)
         
         if 'hyperparameters' in checkpoint:
             hp = checkpoint['hyperparameters']
