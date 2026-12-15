@@ -26,7 +26,7 @@ class ReplayBuffer:
         self.buffer.append(Experience(state, action, reward, next_state, done, next_mask))
 
     def sample(self, batch_size: int):
-        return random.sample(self.buffer, batch_size)
+        return [self.buffer[i] for i in random.sample(range(len(self.buffer)), batch_size)]
 
     def __len__(self):
         return len(self.buffer)
@@ -51,21 +51,27 @@ class PrioritizedReplayBuffer:
         else:
             self.non_goal_buffer.append(exp)
 
+    @staticmethod
+    def _draw(buf, k):
+        """k distinct entries of buf drawn by index: the same random numbers and entries as
+        random.sample(list(buf), k), without copying the buffer"""
+        return [buf[i] for i in random.sample(range(len(buf)), k)]
+
     def sample(self, batch_size: int, goal_ratio: float = 0.2):
         """
         sample batch with goal_ratio of goal experiences
         """
         if len(self.goal_buffer) == 0 or len(self.buffer) < batch_size:
-            return random.sample(list(self.buffer), min(batch_size, len(self.buffer)))
-        
+            return self._draw(self.buffer, min(batch_size, len(self.buffer)))
+
         n_goal = min(int(batch_size * goal_ratio), len(self.goal_buffer))
         n_normal = batch_size - n_goal
 
-        goal_samples = random.sample(list(self.goal_buffer), n_goal)
+        goal_samples = self._draw(self.goal_buffer, n_goal)
         if len(self.non_goal_buffer) >= n_normal:
-            normal_samples = random.sample(list(self.non_goal_buffer), n_normal)
+            normal_samples = self._draw(self.non_goal_buffer, n_normal)
         else:
-            normal_samples = random.sample(list(self.buffer), n_normal)
+            normal_samples = self._draw(self.buffer, n_normal)
 
         return goal_samples + normal_samples
     
