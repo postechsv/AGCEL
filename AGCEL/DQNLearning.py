@@ -735,7 +735,8 @@ class DQNLearner:
             episode_reward = 0.0
             steps = 0  # environment steps actually taken this episode
 
-            for step in range(max_steps):
+            # an episode whose first state is terminal (a goal state or a dead end) ends at once: 0 steps, nothing stored
+            for step in range(0 if env.is_done() else max_steps):
                 action_idx = self.select_action(env, obs)
                 
                 if action_idx is None:
