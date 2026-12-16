@@ -71,7 +71,8 @@ class PrioritizedReplayBuffer:
         if len(self.goal_buffer) == 0 or len(self.buffer) < batch_size:
             return self._draw(self.buffer, min(batch_size, len(self.buffer)))
 
-        n_goal = min(int(batch_size * goal_ratio), len(self.goal_buffer))
+        # floor(batch_size * goal_ratio) without floating-point loss (100 * 0.29 is 28.999999999999996 in floating point)
+        n_goal = min(int(batch_size * goal_ratio + 1e-9), len(self.goal_buffer))
         n_normal = batch_size - n_goal
 
         goal_samples = self._draw(self.goal_buffer, n_goal)
