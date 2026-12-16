@@ -66,7 +66,12 @@ class PrioritizedReplayBuffer:
 
     def sample(self, batch_size: int, goal_ratio: float = 0.2):
         """
-        sample batch with goal_ratio of goal experiences
+        sample batch with goal_ratio of goal experiences: min(floor(batch_size * goal_ratio), goal buffer size)
+        goal transitions and the rest from the non-goal buffer.
+        Current behavior, not a decided design: while the non-goal buffer holds fewer transitions than the
+        rest, the rest is drawn from the whole buffer, goal transitions included, so a batch early in
+        training can hold more goal samples than the goal share; with no goal transition yet, or fewer
+        transitions than batch_size, the batch is a uniform draw from the whole buffer.
         """
         if len(self.goal_buffer) == 0 or len(self.buffer) < batch_size:
             return self._draw(self.buffer, min(batch_size, len(self.buffer)))
@@ -330,7 +335,10 @@ class NoveltyGroundPolicy(BehaviorPolicy):
     listed for the candidate rules, one with the smallest N (ties broken by a generator of its own)
     and returns the index of its rule. With successor_choice "env" the environment then draws the
     successor of that rule uniformly; with "policy" it steps to the picked successor
-    (MaudeEnv.next_successor). The epsilon branch is unchanged."""
+    (MaudeEnv.next_successor). The epsilon branch is unchanged.
+    The draw is uniform over (rule, successor entry) pairs whose successor has the smallest N, so a rule
+    that lists more such entries (several matches, or the same state more than once) is more likely to be
+    returned; accepted for a diagnostic policy."""
     name = 'novelty-ground'
 
     def __init__(self, seed):
@@ -805,6 +813,8 @@ class DQNLearner:
         readout "all": max Q over every output, including outputs of rules never applicable to
         this observation in training, which no update has fitted for it; such an output can be
         the max. It is kept to reproduce and diagnose results recorded with it.
+        A learner before any training step has no recorded legal rule (legal_by_obs and legal_any empty);
+        its per-obs readout then reads every output, the same as "all".
         Each returned V has its own cache, kept in self.value_cache.
         """
         if readout not in READOUTS:

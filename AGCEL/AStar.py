@@ -82,7 +82,9 @@ class NodeQueue():
 
 class Search():
     def search(self, init_node, V, bound):
-        """best first search algorithm: search for goal state using value function as heuristic"""
+        """best first search algorithm: search for goal state using value function as heuristic;
+        bound is accepted for the interface and not used: the search runs until a goal state is
+        found or the queue is empty (callers that need a cap count expansions themselves)"""
     
         que = NodeQueue()
         vis = NodeSet()
