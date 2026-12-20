@@ -135,6 +135,30 @@ class TestEnvironment(unittest.TestCase):
             self.assertEqual(lengths, [0] * 5, k)
             self.assertEqual(len(d.replay_buffer), 0, k)
 
+    def test_goal_with_rule_is_done(self):
+        """G2 is a goal state at which r3 still applies and which A does not reach: is_done(G2) is true, and an episode
+        starting at G2 stores no transition and takes 0 steps"""
+        m = T.module()
+        g2 = m.parseTerm('[g2 | nil]'); g2.reduce()
+        self.assertTrue(list(g2.apply('r3')))
+        seen, todo = set(), [T.term('A')]
+        while todo:
+            t = todo.pop(); p = t.prettyPrint(0)
+            if p in seen: continue
+            seen.add(p)
+            for x, *_ in t.search(1, m.parseTerm('X:State'), depth=1):
+                x.reduce(); todo.append(x)
+        self.assertNotIn(g2.prettyPrint(0), seen)
+        env = T.make_env()
+        env.reset(to_state=g2)
+        self.assertTrue(env.success)
+        self.assertTrue(env.is_done())
+        env = T.make_env(init='[g2 | nil]', seed=1)
+        d = T.learner(behavior_epsilon=1.0, act_rng=random.Random(1), replay_rng=random.Random(1), batch_size=4)
+        _, lengths = d.train(env, 5, max_steps=300)
+        self.assertEqual(lengths, [0] * 5)
+        self.assertEqual(len(d.replay_buffer), 0)
+
     def test_start_policy_observe(self):
         """StartPolicy.observe adds only new ground states that are neither goal states nor dead ends"""
         env = T.make_env()
