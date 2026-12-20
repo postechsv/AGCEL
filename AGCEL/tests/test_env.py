@@ -41,6 +41,26 @@ class TestEnvironment(unittest.TestCase):
                 self.assertIn(env._extract_label(a), env.rules)
                 self.assertTrue(a.prettyPrint(0).startswith("_`{_`}('" + env._extract_label(a) + ','), a.prettyPrint(0))
 
+    def test_successor_draw_list(self):
+        """the list step_indexed passes to env.rng.choice equals G_state.apply(rule) as a multiset, for every legal rule"""
+        class Recorder:
+            def __init__(self): self.r = random.Random(0); self.calls = []
+            def choice(self, xs): self.calls.append(list(xs)); return self.r.choice(xs)
+        env = T.make_env()
+        checked = 0
+        for k in T.PRINTS:
+            env.reset(to_state=T.term(k))
+            for i, on in enumerate(T.MASK[k]):
+                if not on: continue
+                env.reset(to_state=T.term(k))
+                applied = sorted(T.name_of(r) for r, *_ in env.G_state.apply(env.rules[i]))
+                env.rng = rec = Recorder()
+                env.step_indexed(i)
+                self.assertEqual(len(rec.calls), 1, (k, i))
+                self.assertEqual(sorted(T.name_of(x) for x in rec.calls[0]), applied, (k, i))
+                checked += 1
+        self.assertEqual(checked, 4)
+
     def test_uniform_successor_draw(self):
         """rule r1 at A draws B with probability 2/3 (two entries of three); exact two-sided binomial test, p > 0.001"""
         env = T.make_env(seed=12345)
