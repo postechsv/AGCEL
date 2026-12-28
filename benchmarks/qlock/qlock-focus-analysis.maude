@@ -17,23 +17,23 @@ mod MODEL is
   eq S |= twoCrits = false [owise] .
 
   op eq1LHS : -> Prop [ctor] .
-  eq (pc[I]: rs) (queue: Q) (tmp[I]: R) |= eq1LHS = true .
+  eq (pc[I]: rs) (queue: Q) (tmp[I]: R) S |= eq1LHS = true .
   eq S |= eq1LHS = false [owise] .
 
   op eq2LHS : -> Prop [ctor] .
-  eq (pc[I]: es) (queue: Q) (tmp[I]: R) |= eq2LHS = true .
+  eq (pc[I]: es) (queue: Q) (tmp[I]: R) S |= eq2LHS = true .
   eq S |= eq2LHS = false [owise] .
 
   op wtLHS : -> Prop [ctor] .
-  ceq (pc[I]: ws) (queue: Q) |= wtLHS = true if top(Q) = I .
+  ceq (pc[I]: ws) (queue: Q) S |= wtLHS = true if top(Q) = I .
   eq S |= wtLHS = false [owise] .
 
   op dq1LHS : -> Prop [ctor] .
-  eq (pc[I]: cs) (queue: Q) (tmp[I]: R) |= dq1LHS = true .
+  eq (pc[I]: cs) (queue: Q) (tmp[I]: R) S |= dq1LHS = true .
   eq S |= dq1LHS = false [owise] .
 
   op dq2LHS : -> Prop [ctor] .
-  eq (pc[I]: ds) (queue: Q) (tmp[I]: R) |= dq2LHS = true .
+  eq (pc[I]: ds) (queue: Q) (tmp[I]: R) S |= dq2LHS = true .
   eq S |= dq2LHS = false [owise] .
 
   --- Focus IDs ---
@@ -42,57 +42,57 @@ mod MODEL is
 
   --- Focus/Star LHS Propositions ---
   ops eq1LHSF1 eq1LHSF2 eq1LHSStar : -> Prop [ctor] .
-  eq  (pc[p1]: rs) (queue: Q) (tmp[p1]: R) |= eq1LHSF1 = true .
+  eq  (pc[p1]: rs) (queue: Q) (tmp[p1]: R) S |= eq1LHSF1 = true .
   eq  S |= eq1LHSF1 = false [owise] .
   
-  eq  (pc[p2]: rs) (queue: Q) (tmp[p2]: R) |= eq1LHSF2 = true .
+  eq  (pc[p2]: rs) (queue: Q) (tmp[p2]: R) S |= eq1LHSF2 = true .
   eq  S |= eq1LHSF2 = false [owise] .
   
-  ceq (pc[I]: rs) (queue: Q) (tmp[I]: R) |= eq1LHSStar = true
+  ceq (pc[I]: rs) (queue: Q) (tmp[I]: R) S |= eq1LHSStar = true
     if I =/= p1 and I =/= p2 .
   eq  S |= eq1LHSStar = false [owise] .
 
   ops eq2LHSF1 eq2LHSF2 eq2LHSStar : -> Prop [ctor] .
-  eq  (pc[p1]: es) (queue: Q) (tmp[p1]: R) |= eq2LHSF1 = true .
+  eq  (pc[p1]: es) (queue: Q) (tmp[p1]: R) S |= eq2LHSF1 = true .
   eq  S |= eq2LHSF1 = false [owise] .
   
-  eq  (pc[p2]: es) (queue: Q) (tmp[p2]: R) |= eq2LHSF2 = true .
+  eq  (pc[p2]: es) (queue: Q) (tmp[p2]: R) S |= eq2LHSF2 = true .
   eq  S |= eq2LHSF2 = false [owise] .
   
-  ceq (pc[I]: es) (queue: Q) (tmp[I]: R) |= eq2LHSStar = true
+  ceq (pc[I]: es) (queue: Q) (tmp[I]: R) S |= eq2LHSStar = true
     if I =/= p1 and I =/= p2 .
   eq  S |= eq2LHSStar = false [owise] .
 
   ops wtLHSF1 wtLHSF2 wtLHSStar : -> Prop [ctor] .
-  ceq (pc[p1]: ws) (queue: Q) |= wtLHSF1 = true if top(Q) = p1 .
+  ceq (pc[p1]: ws) (queue: Q) S |= wtLHSF1 = true if top(Q) = p1 .
   eq  S |= wtLHSF1 = false [owise] .
   
-  ceq (pc[p2]: ws) (queue: Q) |= wtLHSF2 = true if top(Q) = p2 .
+  ceq (pc[p2]: ws) (queue: Q) S |= wtLHSF2 = true if top(Q) = p2 .
   eq  S |= wtLHSF2 = false [owise] .
   
-  ceq (pc[I]: ws) (queue: Q) |= wtLHSStar = true
+  ceq (pc[I]: ws) (queue: Q) S |= wtLHSStar = true
     if I =/= p1 and I =/= p2 and top(Q) == I .
   eq  S |= wtLHSStar = false [owise] .
 
   ops dq1LHSF1 dq1LHSF2 dq1LHSStar : -> Prop [ctor] .
-  eq  (pc[p1]: cs) (queue: Q) (tmp[p1]: R) |= dq1LHSF1 = true .
+  eq  (pc[p1]: cs) (queue: Q) (tmp[p1]: R) S |= dq1LHSF1 = true .
   eq  S |= dq1LHSF1 = false [owise] .
   
-  eq  (pc[p2]: cs) (queue: Q) (tmp[p2]: R) |= dq1LHSF2 = true .
+  eq  (pc[p2]: cs) (queue: Q) (tmp[p2]: R) S |= dq1LHSF2 = true .
   eq  S |= dq1LHSF2 = false [owise] .
   
-  ceq (pc[I]: cs) (queue: Q) (tmp[I]: R) |= dq1LHSStar = true
+  ceq (pc[I]: cs) (queue: Q) (tmp[I]: R) S |= dq1LHSStar = true
     if I =/= p1 and I =/= p2 .
   eq  S |= dq1LHSStar = false [owise] .
 
   ops dq2LHSF1 dq2LHSF2 dq2LHSStar : -> Prop [ctor] .
-  eq  (pc[p1]: ds) (queue: Q) (tmp[p1]: R) |= dq2LHSF1 = true .
+  eq  (pc[p1]: ds) (queue: Q) (tmp[p1]: R) S |= dq2LHSF1 = true .
   eq  S |= dq2LHSF1 = false [owise] .
   
-  eq  (pc[p2]: ds) (queue: Q) (tmp[p2]: R) |= dq2LHSF2 = true .
+  eq  (pc[p2]: ds) (queue: Q) (tmp[p2]: R) S |= dq2LHSF2 = true .
   eq  S |= dq2LHSF2 = false [owise] .
   
-  ceq (pc[I]: ds) (queue: Q) (tmp[I]: R) |= dq2LHSStar = true
+  ceq (pc[I]: ds) (queue: Q) (tmp[I]: R) S |= dq2LHSStar = true
     if I =/= p1 and I =/= p2 .
   eq  S |= dq2LHSStar = false [owise] .
  
