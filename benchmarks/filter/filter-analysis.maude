@@ -18,7 +18,8 @@ mod MODEL is
   eq S |= twoCrits = false [owise] .
 
   op waitLHS : -> Prop [ctor] .
-  eq vict(s L, J) VS ; proc(I, L, on) PS |= waitLHS = true .
+  ceq vict(s L, J) VS ; proc(I, L, on) PS |= waitLHS = true
+    if s L < @NL .
   eq S |= waitLHS = false [owise] .
 
   op filterLHS : -> Prop [ctor] .

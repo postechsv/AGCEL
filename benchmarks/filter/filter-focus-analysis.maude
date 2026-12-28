@@ -18,7 +18,8 @@ mod MODEL is
   eq S |= twoCrits = false [owise] .
 
   op waitLHS : -> Prop [ctor] .
-  eq vict(s L, J) VS ; proc(I, L, on) PS |= waitLHS = true .
+  ceq vict(s L, J) VS ; proc(I, L, on) PS |= waitLHS = true
+    if s L < @NL .
   eq S |= waitLHS = false [owise] .
 
   op filterLHS : -> Prop [ctor] .
@@ -42,14 +43,14 @@ mod MODEL is
 
   --- Focus/Star LHS Propositions ---
   ops waitLHSF1 waitLHSF2 waitLHSStar : -> Prop [ctor] .
-  eq  vict(s L, J) VS ; proc(1, L, on) PS |= waitLHSF1 = true .
+  ceq vict(s L, J) VS ; proc(1, L, on) PS |= waitLHSF1 = true  if s L < @NL .
   eq  S |= waitLHSF1 = false [owise] .
   
-  eq  vict(s L, J) VS ; proc(2, L, on) PS |= waitLHSF2 = true .
+  ceq vict(s L, J) VS ; proc(2, L, on) PS |= waitLHSF2 = true  if s L < @NL .
   eq  S |= waitLHSF2 = false [owise] .
   
   ceq vict(s L, J) VS ; proc(I,  L, on) PS |= waitLHSStar = true
-    if I =/= 1 and I =/= 2 .
+    if I =/= 1 and I =/= 2 and s L < @NL .
   eq  S |= waitLHSStar = false [owise] .
   
 
