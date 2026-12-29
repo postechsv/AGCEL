@@ -45,7 +45,7 @@ def run_bfs(m, env, n0):
     res0 = Search().search(n0, V0, 9999)
     end_time = time.perf_counter()
     elapsed_ms = (end_time - start_time) * 1000
-    print(f'  States          : {res0[2]}')
+    print(f'  States          : {res0[-1]}')
     print(f'  Time            : {elapsed_ms:.3f} ms')
     print(f'  Goal            : {"reached" if res0[0] else "not reached"}')
 
@@ -68,7 +68,7 @@ def run_random(m, env, n0, n_runs=10, base_seed=42):
         res = Search().search(n0, Vr, 9999)
         end_time = time.perf_counter()
 
-        total_states += res[2]
+        total_states += res[-1]
         total_time += (end_time - start_time) * 1000
         if res[0]:
             goal_count += 1
@@ -110,7 +110,7 @@ def run_qtable(m, env, n0, qtable_file):
     res = Search().search(n0, V, 9999)
     end_time = time.perf_counter()
     elapsed_ms = (end_time - start_time) * 1000
-    print(f'  States          : {res[2]}')
+    print(f'  States          : {res[-1]}')
     print(f'  Time            : {elapsed_ms:.3f} ms')
     print(f'  Goal            : {"reached" if res[0] else "not reached"}')
 
@@ -166,7 +166,7 @@ def run_dqn_mode(m, env, n0, qtable_file, mode="dqn", readout="per-obs"):
     res = Search().search(n0, V_dqn, 9999)
     end_time = time.perf_counter()
     elapsed_ms = (end_time - start_time) * 1000
-    print(f'  States          : {res[2]}')
+    print(f'  States          : {res[-1]}')
     print(f'  Time            : {elapsed_ms:.3f} ms')
     print(f'  Goal            : {"reached" if res[0] else "not reached"}')
 
