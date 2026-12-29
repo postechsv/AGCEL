@@ -1,8 +1,6 @@
---- DEPRECATED: superseded by dining-philosophers-analysis.maude (parameterized
---- thLHS/hsLHS/seLHS/etLHS : Nat? -> Prop) + dining-philosophers-focus-mt.maude
---- / -focus-12.maude. The F1/F2/Star triplication here requires rewriting every
---- predicate and a new module per focus config; the parameterized form removes
---- both needs. Kept until the parameterized modules reproduce these numbers.
+--- Observation with separate propositions for the philosophers 0 (F1) and 1 (F2) and
+--- one for all others (Star). dining-philosophers-analysis.maude gives the same
+--- observation, with other proposition names, when focusIds = 0, 1.
 
 load ../../tool2 .
 load dining-philosophers .

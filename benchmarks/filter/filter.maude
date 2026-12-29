@@ -37,7 +37,10 @@ mod FILTER is
   var PS : ProcSet .  var VS : VictSet .
   vars I J L : Nat .
 
-  op @NL : -> Nat . --- #procs, #levels (maxLevel = NL - 1)
+  op @NL : -> Nat .
+  --- A process waits at the levels 1 to @NL - 1 and enters from level @NL - 1. A filter lock for
+  --- N processes needs N - 1 such levels, which is @NL = N. The testcases set @NL = N - 1, so the
+  --- last level is left out and mutual exclusion can fail.
 
   crl [wait] : 
     vict(s L, J) VS ; proc(I, L, on) PS 
