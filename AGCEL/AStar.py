@@ -1,6 +1,15 @@
+"""Best-first search for goal states, guided by a value function."""
+
 import heapq
 
 class Node():
+    """Hold a ground state as a search node; nodes are equal when their terms are.
+
+    Args:
+        m: Maude module of the term.
+        t: Maude term of sort State; it is reduced in place.
+    """
+
     def __init__(self, m, t):
         self.m = m # Maude Module
         t.reduce()
@@ -24,11 +33,17 @@ class Node():
         return 0
 
     def get_obs(self):
+        """Return the observation of the ground state as a reduced Maude term."""
         obs = self.m.parseTerm('obs(' + self.t.prettyPrint(0) + ')')
         obs.reduce()
         return obs
 
-    def get_score(self, V): # V: Value function (State -> Score)
+    def get_score(self, V):
+        """Return the value of the node under the value function V.
+
+        V is called with the observation and the ground state. If the attribute needs_obs of V is
+        False, the observation is not computed and V gets None in its place.
+        """
         if getattr(V, 'needs_obs', True) is False:
             return V(None, self.t)
         if self._obs is None:
@@ -38,13 +53,15 @@ class Node():
         return V(self._obs, self.t)
 
     def get_next(self):
-        #returns (next state, action) where action is applied to the current state to produce next state
+        """Return a node for each ground state reachable in one rule application."""
         return [Node(self.m,t) for t, subs, path, nrew in self.t.search(1, self.m.parseTerm('X:State'), depth = 1)]
 
     def print_term(self):
+        """Print the ground state."""
         print(self.t.prettyPrint(0))
 
     def is_goal(self):
+        """Return whether the ground state satisfies the proposition goal of the module."""
         # t = self.m.parseTerm(f'{self.t.prettyPrint(0)} |= goal')
         self._ensure_key()
         t = self.m.parseTerm(f'{self.key} |= goal')
@@ -52,39 +69,61 @@ class Node():
         return t.prettyPrint(0) == 'true'
 
 class NodeSet():
+    """Store the nodes that a search has visited."""
+
     def __init__(self):
         self.set = set()
 
     def add(self, node):
+        """Add a node."""
         self.set.add(node)
 
     def remove(self, node):
+        """Remove a node; raise KeyError if it is not in the set."""
         self.set.remove(node)
 
     def has(self, node):
+        """Return whether the set contains the node."""
         return node in self.set
 
 class NodeQueue():
+    """Order nodes by score, highest first, and nodes with equal scores by depth, lowest first."""
+
     def __init__(self):
         self.queue = []
 
     def is_empty(self):
+        """Return whether the queue holds no node."""
         return self.queue == [] 
 
     def push(self, score, depth, node):
+        """Add a node with its score and its depth in the search."""
         #self.queue = [node] + self.queue
         heapq.heappush(self.queue, (-score, depth, node))
 
     def pop(self):
+        """Remove the first node and return (negated score, depth, node)."""
         #return 0, self.queue.pop()
         p, d, n =  heapq.heappop(self.queue)    # priority(min score), depth, node
         return p, d, n
 
 class Search():
+    """Run a best-first search over ground states."""
+
     def search(self, init_node, V, bound):
-        """best first search algorithm: search for goal state using value function as heuristic;
-        bound is accepted for the interface and not used: the search runs until a goal state is
-        found or the queue is empty (callers that need a cap count expansions themselves)"""
+        """Search for a goal state, expanding the node with the highest value first.
+
+        The search ends when it finds a goal state or has no node left to expand.
+
+        Args:
+            init_node: Node where the search starts.
+            V: Value function, called as in Node.get_score.
+            bound: Accepted and not used.
+
+        Returns:
+            (True, goal node, number of expanded nodes) when a goal state is found, and
+            (False, number of expanded nodes) otherwise.
+        """
     
         que = NodeQueue()
         vis = NodeSet()

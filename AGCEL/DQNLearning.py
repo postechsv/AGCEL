@@ -1,3 +1,5 @@
+"""Deep Q-learning over observations, with the policies that explore during training."""
+
 import torch
 import torch.nn as nn
 import torch.optim as optim
@@ -19,29 +21,37 @@ Experience = namedtuple('Experience',
 READOUTS = ('per-obs', 'all')
 
 class ReplayBuffer:
+    """Store the most recent transitions and sample them uniformly.
+
+    Args:
+        capacity: Number of transitions kept.
+        rng: Generator of the samples.
+    """
+
     def __init__(self, capacity: int = 10000, rng=random):
         self.buffer = deque(maxlen=capacity)
         self.rng = rng   # generator of the samples (default: the random module)
 
     def push(self, state, action, reward, next_state, done, next_mask=None, success=False):
+        """Add a transition; the argument success is not used."""
         self.buffer.append(Experience(state, action, reward, next_state, done, next_mask))
 
     def sample(self, batch_size: int):
+        """Return batch_size distinct transitions as a list."""
         return [self.buffer[i] for i in self.rng.sample(range(len(self.buffer)), batch_size)]
 
     def __len__(self):
         return len(self.buffer)
 
 class PrioritizedReplayBuffer:
-    """
-    replay buffer that separates goal/non-goal buffer
-    that ensures goal experiences are sampled frequently (above certain ratio)
-    rng: the generator of the samples (default: the random module)
+    """Store transitions so that those entering a goal state can be sampled more often.
 
-    Goal transitions are oversampled up to goal_ratio of a batch, without importance weights. This is
-    deliberate: it keeps sparse goal rewards visible in the updates. Under aliased observations the
-    replay distribution, not the visit distribution, defines what Q converges to; the value is used to
-    rank states, not as a calibrated estimate.
+    Batches carry no importance weights, so the learned values depend on the share of goal
+    transitions.
+
+    Args:
+        capacity: Number of transitions kept overall, and in each of the two parts.
+        rng: Generator of the samples.
     """
 
     def __init__(self, capacity: int = 10000, rng=random):
@@ -51,7 +61,7 @@ class PrioritizedReplayBuffer:
         self.non_goal_buffer = deque(maxlen=capacity)
     
     def push(self, state, action, reward, next_state, done, next_mask=None, success=False):
-        """success: the transition entered a goal state; it decides the goal buffer"""
+        """Add a transition; success says whether it entered a goal state."""
         exp = Experience(state, action, reward, next_state, done, next_mask)
         self.buffer.append(exp)
         if success:
@@ -60,18 +70,16 @@ class PrioritizedReplayBuffer:
             self.non_goal_buffer.append(exp)
 
     def _draw(self, buf, k):
-        """k distinct entries of buf drawn by index: the same random numbers and entries as
-        rng.sample(list(buf), k), without copying the buffer"""
+        """Return k distinct transitions of buf, drawn uniformly."""
         return [buf[i] for i in self.rng.sample(range(len(buf)), k)]
 
     def sample(self, batch_size: int, goal_ratio: float = 0.2):
-        """
-        sample batch with goal_ratio of goal experiences: min(floor(batch_size * goal_ratio), goal buffer size)
-        goal transitions and the rest from the non-goal buffer.
-        Current behavior, not a decided design: while the non-goal buffer holds fewer transitions than the
-        rest, the rest is drawn from the whole buffer, goal transitions included, so a batch early in
-        training can hold more goal samples than the goal share; with no goal transition yet, or fewer
-        transitions than batch_size, the batch is a uniform draw from the whole buffer.
+        """Return a batch with a given share of goal transitions.
+
+        The batch holds int(batch_size * goal_ratio) goal transitions, or all of them if there are
+        fewer. The others come from the remaining transitions, or from the whole buffer while those
+        are too few. Without any goal transition, or with fewer than batch_size transitions, the
+        batch is a uniform draw from the whole buffer.
         """
         if len(self.goal_buffer) == 0 or len(self.buffer) < batch_size:
             return self._draw(self.buffer, min(batch_size, len(self.buffer)))
@@ -92,6 +100,13 @@ class PrioritizedReplayBuffer:
         return len(self.buffer)
 
 class DQN(nn.Module):
+    """Map an encoded observation to one Q-value per rule with two hidden layers.
+
+    Args:
+        input_dim: Size of the vocabulary.
+        output_dim: Number of rules.
+    """
+
     def __init__(self, input_dim: int, output_dim: int):
         super(DQN, self).__init__()
         self.net = nn.Sequential(
@@ -103,29 +118,26 @@ class DQN(nn.Module):
         )
     
     def forward(self, x):
+        """Return the Q-values for a batch of encoded observations."""
         return self.net(x)
 
 class BehaviorPolicy:
-    """exploration during training: replaces only the greedy branch of epsilon-greedy and may
-    narrow the candidate rules of both branches. A policy chooses rule indices only.
-    successor_choice (set by DQNLearner): "env" (default) leaves the successor of the chosen rule
-    to the environment's uniform draw, so the transitions stored for the value learner follow the
-    model's P(s'|s,a); "policy" lets filter and novelty-ground choose or narrow the successor as
-    well (the behavior of earlier versions, kept to reproduce their runs).
-    name "none": the plain epsilon-greedy of DQNLearner.select_action."""
+    """Choose the greedy rule of the learner; subclasses explore in other ways."""
+
     name = 'none'
     filter = False
     successor_choice = 'env'
 
     def policy_successor(self):
-        """whether this policy may choose or narrow the successor drawn for its rule"""
+        """Return whether the policy may also choose the successor of its rule."""
         return self.successor_choice == 'policy'
 
     def params(self):
+        """Return the parameters of the policy as a dict."""
         return {}
 
     def candidates(self, env, legal):
-        """the rules both branches choose from; the env's legal mask is what the buffer stores"""
+        """Return the rule indices to choose from, a subset of the applicable ones in legal."""
         if self.filter:
             fresh = env.fresh_rules()
             cand = [i for i in legal if i in fresh]
@@ -133,45 +145,40 @@ class BehaviorPolicy:
         return legal
 
     def greedy(self, learner, env, obs, cand):
-        """the greedy choice among cand: the q_network argmax unless a policy overrides it"""
+        """Return the rule index in cand that the policy prefers."""
         return learner.greedy_action(obs, cand)
 
     def begin_episode(self, env):
+        """Prepare for an episode that starts in the current state of env."""
         pass
 
     def record(self, obs, action, next_obs, env, done):
+        """Record a transition of the episode."""
         pass
 
     def end_episode(self):
+        """Update the policy after an episode."""
         pass
 
     def stats(self):
-        """counters of the policy recorded with the run (none by default)"""
+        """Return the counters of the policy, or None if it has none."""
         return None
 
 
 class FilterPolicy(BehaviorPolicy):
-    """candidates: legal rules with a successor not visited in this episode (all legal rules if
-    none). With successor_choice "env" the environment then draws the successor of the chosen rule
-    uniformly among all of its successors; with "policy" it draws among the unvisited ones."""
+    """Prefer rules that lead to a ground state not visited in the episode."""
+
     name = 'filter'
     filter = True
 
     def begin_episode(self, env):
+        """Set whether env filters the successors of the chosen rule."""
         env.filter_successors = self.policy_successor()
 
 
 class BonusMaxPolicy(BehaviorPolicy):
-    """tabular BonusMaxRL (Borgarelli et al., OOPSLA 2024, Algorithm 2), keyed by
-    (observation print, rule index), or with key "ground" by (ground-state digest, rule index):
-    Q = 1 and V = 0 initially; the greedy branch takes the argmax of Q over the candidates, ties
-    broken uniformly by a generator of its own. At the end of an episode the trace is processed
-    backwards: t = V(s, a) + 1, V(s, a) = t, r = 1 / t,
-    Q(s, a) = (1 - alpha) Q(s, a) + alpha max(r, gamma max_a' Q(s', a')) with a' over the rules
-    applicable in s'. The last transition of an episode uses max(r, 0) with truncation "terminal"
-    (Algorithm 2 as written); with truncation "bootstrap" only when the episode ended at a goal
-    state or a dead end, and an episode cut at the step limit bootstraps from s' as every other
-    transition does. Every action taken is counted, whichever branch chose it."""
+    """Explore with a table of visit bonuses: BonusMaxRL (Borgarelli et al., OOPSLA 2024)."""
+
     name = 'bonusmax'
 
     def __init__(self, seed, alpha=0.2, gamma=0.95, filter=False, truncation='terminal', key='obs'):
@@ -191,35 +198,41 @@ class BonusMaxPolicy(BehaviorPolicy):
             self.name = 'bonusmax-ground'
 
     def params(self):
+        """Return the parameters of the policy as a dict."""
         return dict(alpha=self.alpha, gamma=self.gamma, q_init=1.0, rng=f'random.Random("bonusmax/{self.seed}")',
                     truncation=self.truncation, key=self.key)
 
     def begin_episode(self, env):
+        """Set whether env filters successors, and clear the trace of the episode."""
         env.filter_successors = self.filter and self.policy_successor()
         self.trace = []
 
     def q(self, s, a):
+        """Return the table value of rule a in state s, 1.0 if there is none."""
         return self.Q.get((s, a), 1.0)
 
     def state_key(self, env, o):
-        """the table key of a state: its observation print, or the digest of its ground state"""
+        """Return the table key of a state: its observation, or the digest of its ground state."""
         return env.digest(o['G_state']) if self.key == 'ground' else o['state'].prettyPrint(0)
 
     def greedy(self, learner, env, obs, cand):
+        """Return the rule index in cand with the highest table value, a random one among equals."""
         s = self.state_key(env, obs)
         vals = [self.q(s, a) for a in cand]
         top = max(vals)
         return self.rng.choice([a for a, v in zip(cand, vals) if v == top])
 
     def record(self, obs, action, next_obs, env, done):
+        """Append a transition to the trace of the episode."""
         nxt = [i for i, on in enumerate(env.action_mask()) if on] if not done else []
         self.trace.append((self.state_key(env, obs), action, self.state_key(env, next_obs), nxt, done))
 
     def bootstrap_last(self):
-        """whether the last transition of the trace bootstraps from its s'"""
+        """Return whether the last transition of the trace uses the value of its next state."""
         return self.truncation == 'bootstrap' and not self.trace[-1][4]
 
     def end_episode(self):
+        """Update the table along the trace, from the last transition to the first."""
         n = len(self.trace)
         boot_last = n > 0 and self.bootstrap_last()
         for i in range(n - 1, -1, -1):
@@ -235,21 +248,13 @@ class BonusMaxPolicy(BehaviorPolicy):
         self.trace = []
 
     def table_size(self):
+        """Return the number of table entries."""
         return len(self.V)
 
 
 class WaypointPolicy(BehaviorPolicy):
-    """tabular WaypointRL (Borgarelli et al., OOPSLA 2024, Algorithms 3-4) with the stage of a ground
-    state p(s) = goalProgress(s) of the model (0 .. goalMax; goalMax is the goal) as the active
-    predicate. Tables Q_p and V_p for every stage below goalMax, keyed by (observation print, rule
-    index); Q = 1, V = 0 initially; the greedy branch takes the argmax of Q_{p(s)} over the
-    candidates, ties broken by a generator of its own; oneTime is false. At the end of an episode the
-    trace (s, a, s', p, p') is processed backwards: t = V_p(s, a) + 1, V_p(s, a) = t, explR = 1 / t;
-    if p = p' the BonusMaxRL update within Q_p (the last transition as by the truncation rule);
-    otherwise progR = 2 if p' > p else 0, finalR = 2 gamma^(i* - i) if the episode entered the goal
-    at transition i* >= i else 0, and Q_p(s, a) = (1 - alpha) Q_p(s, a) + alpha max(explR, gamma (progR + finalR)).
-    The goal ends an episode, so reaching the final predicate is the transition into the goal and the
-    goal stage never chooses an action."""
+    """Explore with one bonus table per goal stage: WaypointRL (Borgarelli et al., OOPSLA 2024)."""
+
     name = 'waypoint'
 
     def __init__(self, seed, alpha=0.2, gamma=0.95, truncation='bootstrap'):
@@ -262,12 +267,13 @@ class WaypointPolicy(BehaviorPolicy):
         self.transitions = {}   # (p, p') -> number of training transitions
 
     def params(self):
+        """Return the parameters of the policy as a dict."""
         return dict(alpha=self.alpha, gamma=self.gamma, q_init=1.0, rng=f'random.Random("waypoint/{self.seed}")',
                     truncation=self.truncation, key='obs', stage='goalProgress', goal_stage=self.top,
                     prog_reward=2.0, final_reward=2.0, one_time=False)
 
     def stage(self, env, g):
-        """goalProgress of the ground state g, cached by its digest"""
+        """Return goalProgress of the ground state g, as the module of env defines it."""
         d = env.digest(g)
         p = self.stage_of.get(d)
         if p is None:
@@ -277,6 +283,7 @@ class WaypointPolicy(BehaviorPolicy):
         return p
 
     def begin_episode(self, env):
+        """Read goalMax from the module of env once, and clear the trace of the episode."""
         if self.top is None:
             t = env.m.parseTerm('goalMax')
             if t is None or env.m.parseTerm('goalProgress(init)') is None:
@@ -287,21 +294,25 @@ class WaypointPolicy(BehaviorPolicy):
         self.trace = []
 
     def q(self, p, s, a):
+        """Return the table value of rule a in state s at stage p, 1.0 if there is none."""
         return self.Q.get((p, s, a), 1.0)
 
     def greedy(self, learner, env, obs, cand):
+        """Return the rule index in cand with the highest value at the current stage."""
         p, s = self.stage(env, obs['G_state']), obs['state'].prettyPrint(0)
         vals = [self.q(p, s, a) for a in cand]
         top = max(vals)
         return self.rng.choice([a for a, v in zip(cand, vals) if v == top])
 
     def record(self, obs, action, next_obs, env, done):
+        """Append a transition and its two stages to the trace of the episode."""
         nxt = [i for i, on in enumerate(env.action_mask()) if on] if not done else []
         p, p2 = self.stage(env, obs['G_state']), self.stage(env, next_obs['G_state'])
         self.transitions[(p, p2)] = self.transitions.get((p, p2), 0) + 1
         self.trace.append((obs['state'].prettyPrint(0), action, next_obs['state'].prettyPrint(0), p, p2, nxt, done))
 
     def end_episode(self):
+        """Update the tables along the trace, from the last transition to the first."""
         n = len(self.trace)
         reached = next((i for i, x in enumerate(self.trace) if x[4] == self.top), None)
         boot_last = n > 0 and self.truncation == 'bootstrap' and not self.trace[-1][6]
@@ -323,22 +334,17 @@ class WaypointPolicy(BehaviorPolicy):
         self.trace = []
 
     def table_size(self):
+        """Return the number of table entries for each stage."""
         return {str(p): sum(1 for k in self.V if k[0] == p) for p in sorted({k[0] for k in self.V})}
 
     def stats(self):
+        """Return the number of transitions between each pair of stages."""
         return {f'{p}->{q}': c for (p, q), c in sorted(self.transitions.items())}
 
 
 class NoveltyGroundPolicy(BehaviorPolicy):
-    """diagnostic, not a method: global counts N(g) of the ground-state digests entered in training
-    (the initial state of every episode included); the greedy branch picks, among the successors
-    listed for the candidate rules, one with the smallest N (ties broken by a generator of its own)
-    and returns the index of its rule. With successor_choice "env" the environment then draws the
-    successor of that rule uniformly; with "policy" it steps to the picked successor
-    (MaudeEnv.next_successor). The epsilon branch is unchanged.
-    The draw is uniform over (rule, successor entry) pairs whose successor has the smallest N, so a rule
-    that lists more such entries (several matches, or the same state more than once) is more likely to be
-    returned; accepted for a diagnostic policy."""
+    """Prefer the rule with the successor entered least often in training."""
+
     name = 'novelty-ground'
 
     def __init__(self, seed):
@@ -347,14 +353,17 @@ class NoveltyGroundPolicy(BehaviorPolicy):
         self.N = {}
 
     def params(self):
+        """Return the parameters of the policy as a dict."""
         return dict(rng=f'random.Random("novelty/{self.seed}")', count='ground-state digests entered in training')
 
     def begin_episode(self, env):
+        """Count the ground state where the episode starts."""
         env.filter_successors = False
         d = env.digest(env.G_state)
         self.N[d] = self.N.get(d, 0) + 1
 
     def greedy(self, learner, env, obs, cand):
+        """Return the rule index in cand of a successor with the lowest count."""
         by_label = {}
         for i in cand:
             by_label.setdefault(env.rules[i], i)   # a label's first candidate index (labels may repeat)
@@ -369,17 +378,28 @@ class NoveltyGroundPolicy(BehaviorPolicy):
         return i
 
     def record(self, obs, action, next_obs, env, done):
+        """Count the ground state that was entered."""
         d = env.digest(env.G_state)
         self.N[d] = self.N.get(d, 0) + 1
 
     def table_size(self):
+        """Return the number of ground states counted."""
         return len(self.N)
 
 
 def make_behavior(name, seed, truncation=None):
-    """behavior policy by name: none | filter | bonusmax | filter+bonusmax | bonusmax-ground | waypoint |
-    novelty-ground; truncation (terminal | bootstrap) is the last-transition rule of the tabular ones,
-    passed only when given (None: each policy's own default, terminal for BonusMaxRL, bootstrap for WaypointRL)"""
+    """Return a behavior policy by name.
+
+    Args:
+        name: "none", "filter", "bonusmax", "filter+bonusmax", "bonusmax-ground", "waypoint" or
+            "novelty-ground".
+        seed: Seed of the policy; "none" and "filter" do not use it.
+        truncation: "terminal" or "bootstrap" for the bonusmax and waypoint policies. None keeps the
+            default of the policy.
+
+    Raises:
+        ValueError: If name or truncation has another value.
+    """
     rule = {} if truncation is None else dict(truncation=truncation)
     if name == 'none':
         return BehaviorPolicy()
@@ -396,12 +416,7 @@ def make_behavior(name, seed, truncation=None):
 
 
 class StartPolicy:
-    """where a training episode starts (exploration side: it changes only the episode starts).
-    observe(env) after every ground state entered in training: a new digest that is neither a goal state nor a
-    dead end is added to the archive (its print), and marked eligible when keep is None or keep(env, digest).
-    choose(env) at every episode start: with an empty eligible set the start is init (no random number);
-    otherwise with probability p a uniform eligible entry (reduced), else init. Own generator
-    random.Random("start/<seed>")."""
+    """Start training episodes, with probability p, from a ground state entered before."""
 
     def __init__(self, p, seed, keep=None, name='archive'):
         self.p, self.seed, self.keep, self.name = p, seed, keep, name
@@ -410,6 +425,7 @@ class StartPolicy:
         self.ep_start, self.ep_archive, self.ep_eligible = [], [], []
 
     def observe(self, env):
+        """Archive the ground state of env unless it is known, a goal state or a dead end."""
         if env.success or not env.nbrs:
             return
         d = env.digest(env.G_state)
@@ -421,6 +437,7 @@ class StartPolicy:
             self.eligible.append(len(self.archive) - 1)
 
     def choose(self, env):
+        """Return the ground state where the next episode starts, or None for the initial state."""
         self.ep_archive.append(len(self.archive)); self.ep_eligible.append(len(self.eligible))
         if not self.eligible or self.rng.random() >= self.p:
             self.ep_start.append(0)
@@ -431,23 +448,44 @@ class StartPolicy:
         return t
 
     def params(self):
+        """Return the parameters of the policy as a dict."""
         return dict(name=self.name, p=self.p, rng=f'random.Random("start/{self.seed}")', filter=self.keep is not None)
 
 
 class DQNLearner:
-    """
-    Double DQN over rule-index actions, with masked bootstrap targets.
+    """Learn a Q-value for each observation and rule with a double deep Q-network.
 
-    Random streams: act_rng (action selection and its epsilon test) and replay_rng (replay samples)
-    default to the random module, which MaudeEnv also uses for successor draws by default. This shared
-    mode is the default so that past runs reproduce. Giving each of them, and MaudeEnv.rng, a generator
-    of its own separates successor draws, action selection and replay, so that learner settings do not
-    change the trajectory when the action rule does not depend on Q.
+    The training target takes the highest Q-value over the rules applicable in the next state.
 
-    Legal sets: the training target takes the max over the rules legal in the next state (its action
-    mask); the per-obs readout of get_value_function takes the max over the rules seen legal for the
-    observation in training. Both read only outputs that training has updated.
+    Args:
+        state_encoder: Function from an observation to a tensor, as made by make_encoder.
+        input_dim: Length of that tensor, the size of the vocabulary.
+        num_actions: Number of rules; an action is a rule index.
+        learning_rate: Initial learning rate of the Adam optimizer.
+        gamma: Discount factor.
+        tau: Weight of the online network in an update of the target network.
+        epsilon_start: Exploration rate of the first episode.
+        epsilon_end: Value that the exploration rate approaches.
+        epsilon_decay: Rate of the exponential decay of the exploration rate per episode.
+        batch_size: Number of transitions in a training batch.
+        update_frequency: Number of environment steps between two training batches.
+        target_update_frequency: Number of environment steps between two target network updates.
+        goal_ratio: Share of goal transitions in a batch, as in PrioritizedReplayBuffer.sample.
+        buffer_size: Number of transitions kept for replay.
+        device: PyTorch device name. None picks mps, cuda or cpu, the first that is available.
+        behavior: BehaviorPolicy for the choices that are not random. None takes the greedy rule.
+        behavior_epsilon: Constant exploration rate. None uses the decaying rate.
+        act_rng: Generator for choosing actions. None is the random module.
+        replay_rng: Generator for sampling batches. None is the random module.
+        lr_schedule: "plateau" halves the learning rate when the loss stops falling, "none" keeps
+            it constant.
+        successor_choice: "env" lets the environment draw the successor of the chosen rule,
+            "policy" lets a behavior policy choose or restrict it.
+
+    Raises:
+        ValueError: If lr_schedule or successor_choice has another value.
     """
+
     def __init__(self,
                  state_encoder: Callable,
                  input_dim: int,
@@ -499,7 +537,7 @@ class DQNLearner:
             raise ValueError(f'lr_schedule must be "plateau" or "none", got {lr_schedule!r}')
         self.lr_schedule = lr_schedule
         # successor_choice "env": a behavior policy chooses rule indices only and the environment draws the
-        # successor uniformly; "policy": filter and novelty-ground may choose or narrow the successor (earlier versions)
+        # successor uniformly; "policy": filter and novelty-ground may choose or narrow the successor
         if successor_choice not in ('env', 'policy'):
             raise ValueError(f'successor_choice must be "env" or "policy", got {successor_choice!r}')
         self.successor_choice = successor_choice
@@ -548,19 +586,17 @@ class DQNLearner:
         self.start = None   # StartPolicy: where training episodes start (None: init)
    
     def _encode(self, state):
-        """encode state via the state encoder."""
+        """Return the encoded observation."""
         return self.state_encoder(state)
 
     def _note_legal(self, obs, env):
-        """record the rules applicable in the current env state under its observation"""
+        """Record the rules that apply in the current state of env under its observation."""
         legal = {i for i, on in enumerate(env.action_mask()) if on}
         self.legal_by_obs.setdefault(obs['state'].prettyPrint(0), set()).update(legal)
         self.legal_any |= legal
 
     def diagnose_buffer(self):
-        """
-        print buffer statistics
-        """
+        """Print the size, goal share and number of distinct observations of the replay buffer."""
 
         if len(self.replay_buffer) == 0:
             return
@@ -578,9 +614,12 @@ class DQNLearner:
         print(f'    unique_states : {unique_states}')
 
     def select_action(self, env, obs: Dict, epsilon: Optional[float] = None) -> Optional[int]:
-        """
-        select action using epsilon-greedy policy
-        return selected action index, or none if no possible(legal) action available
+        """Return the index of the rule to apply next, or None if no rule applies.
+
+        Args:
+            env: MaudeEnv in the state to act in.
+            obs: Dict of env.get_obs.
+            epsilon: Exploration rate; None stands for current_epsilon().
         """
 
         # compute epsilon
@@ -615,14 +654,14 @@ class DQNLearner:
                 return masked_q_values.argmax().item()
 
     def current_epsilon(self):
-        """the epsilon of action selection: behavior_epsilon when set, else the schedule at episode_count"""
+        """Return the exploration rate of the current episode."""
         if self.behavior_epsilon is not None:
             return self.behavior_epsilon
         return self.epsilon_end + (self.epsilon_start - self.epsilon_end) * \
             np.exp(-self.epsilon_decay * self.episode_count)
 
     def greedy_action(self, obs, cand):
-        """argmax of the q_network over the rule indices cand"""
+        """Return the rule index in cand with the highest Q-value."""
         with torch.no_grad():
             state_tensor = self._encode(obs['state']).unsqueeze(0).to(self.device)
             q_values = self.q_network(state_tensor).squeeze(0)
@@ -631,7 +670,17 @@ class DQNLearner:
             return masked_q_values.argmax().item()
     
     def store_experience(self, state, action, reward, next_state, done, next_mask=None, success=False):
-        """store observed trainsition while in replay buffer while training"""
+        """Encode a transition and add it to the replay buffer.
+
+        Args:
+            state: Observation before the step.
+            action: Rule index.
+            reward: Reward of the step.
+            next_state: Observation after the step, or None at the end of an episode.
+            done: Whether the episode ended with this step.
+            next_mask: Mask of the rules applicable after the step; None allows every rule.
+            success: Whether the step entered a goal state.
+        """
         state_tensor = self._encode(state)
         next_state_tensor = self._encode(next_state) if next_state is not None else torch.zeros_like(state_tensor)
         
@@ -646,6 +695,11 @@ class DQNLearner:
         )
 
     def optimize_model(self, env=None):
+        """Update the online network with one batch from the replay buffer.
+
+        Nothing happens while the buffer holds fewer than batch_size transitions. The argument env
+        is not used.
+        """
         if len(self.replay_buffer) < self.batch_size:
             return
         
@@ -683,16 +737,25 @@ class DQNLearner:
         self.loss_history.append(loss.item())
         
     def _target_actions(self, next_state_batch, next_mask_batch):
-        """double-DQN action choice at s', restricted to the rules applicable in s'"""
+        """Return the best applicable rule of each next state under the online network."""
         q = self.q_network(next_state_batch).masked_fill(~next_mask_batch, -float('inf'))
         return q.argmax(dim=1, keepdim=True)
 
     def update_target_network(self):
+        """Move the target network toward the online network by the factor tau."""
         # soft update: target = tau * online + (1 - tau) * target
         for target_param, param in zip(self.target_network.parameters(), self.q_network.parameters()):
             target_param.data.copy_(self.tau * param.data + (1.0 - self.tau) * target_param.data)
     
     def train(self, env, n_episodes: int, max_steps: int = 10000):
+        """Train the networks on episodes of env.
+
+        An episode ends at a goal state, at a state without applicable rule, or after max_steps
+        steps.
+
+        Returns:
+            (list of episode rewards, list of episode lengths).
+        """
         if self.start is None:
             return self._train(env, n_episodes, max_steps)
         env.start_policy = self.start   # episode starts come from the start policy during training only
@@ -804,18 +867,20 @@ class DQNLearner:
         return episode_rewards, episode_lengths
     
     def get_value_function(self, mode: str = "dqn", readout: str = "per-obs") -> Callable:
-        """
-        V(obs_term): a function of the observation only; g_state is accepted for the search
-        interface and ignored.
-        readout "per-obs": max Q over the rules that were applicable, during training, in some
-        state with this observation (unseen observation: rules applicable in any training state).
-        This reads the learned Q.
-        readout "all": max Q over every output, including outputs of rules never applicable to
-        this observation in training, which no update has fitted for it; such an output can be
-        the max. It is kept to reproduce and diagnose results recorded with it.
-        A learner before any training step has no recorded legal rule (legal_by_obs and legal_any empty);
-        its per-obs readout then reads every output, the same as "all".
-        Each returned V has its own cache, kept in self.value_cache.
+        """Return a function from an observation to its value.
+
+        The function takes the ground state as an optional second argument and ignores it. It caches
+        its values in value_cache, which this call replaces with an empty dict.
+
+        Args:
+            mode: "dqn" reads the network, "zero" returns 0.0 and "random" a random number.
+            readout: "per-obs" takes the highest Q-value over the rules that were applicable to the
+                observation in training, or to any observation if this one is new. "all" takes it
+                over every rule, so it also reads outputs of rules that were not applicable to the
+                observation in training. An untrained learner reads every output.
+
+        Raises:
+            ValueError: If readout has another value.
         """
         if readout not in READOUTS:
             raise ValueError(f'readout must be one of {READOUTS}, got {readout!r}')
@@ -857,7 +922,7 @@ class DQNLearner:
         return V
     
     def hyperparameters(self):
-        """every constructor value in use (behavior_epsilon as set now; buffer_size is the replay capacity)"""
+        """Return the constructor values in use as a dict."""
         return dict(input_dim=self.input_dim, num_actions=self.num_actions, learning_rate=self.learning_rate,
                     gamma=self.gamma, tau=self.tau, epsilon_start=self.epsilon_start, epsilon_end=self.epsilon_end,
                     epsilon_decay=self.epsilon_decay, batch_size=self.batch_size, update_frequency=self.update_frequency,
@@ -867,6 +932,7 @@ class DQNLearner:
                     successor_choice=self.successor_choice)
 
     def save(self, path: str):
+        """Write the networks, optimizer, training counters and hyperparameters to a file."""
         checkpoint = {
             'q_network_state_dict': self.q_network.state_dict(),
             'target_network_state_dict': self.target_network.state_dict(),
@@ -882,6 +948,10 @@ class DQNLearner:
         torch.save(checkpoint, path)
     
     def load(self, path: str):
+        """Restore a file written by save.
+
+        Of the hyperparameters, only gamma, tau and batch_size are restored.
+        """
         checkpoint = torch.load(path, map_location=self.device)
         
         self.q_network.load_state_dict(checkpoint['q_network_state_dict'])
@@ -901,6 +971,13 @@ class DQNLearner:
             self.batch_size = hp.get('batch_size', self.batch_size)
     
     def dump_value_function(self, filename: str, module_name: str, goal: str):
+        """Write the values in value_cache to a file as a Maude module DQN-HEURISTIC.
+
+        Args:
+            filename: File to write.
+            module_name: Name of the Maude module that DQN-HEURISTIC imports.
+            goal: Goal proposition, the first argument of score in every equation.
+        """
         with open(filename, 'w') as f:
             f.write(f'--- DQN-learned heuristic generated at {datetime.datetime.now()}\n')
             f.write('mod DQN-HEURISTIC is\n')

@@ -1,31 +1,28 @@
+"""Reinforcement learning environment for the rules of a Maude module."""
+
 import hashlib
 import random
 
 class MaudeEnv():
-    """
-    maude based RL env: wraps maude module to provide gym-like interface for RL agent
+    """Wrap a Maude module as a reinforcement learning environment.
 
-    state representation:
-    - G_state: ground state, actual maude term
-    - state: abstracted observation (= obs(G_state))
-    - actions: list of applicable actions
-    - success: whether the ground state satisfies the goal (computed once per state in reset)
+    The environment is in a ground state, a Maude term. Its observation is the reduced term
+    obs(ground state), which lists propositions with their truth values. An action is a rule label
+    with variable bindings for step, and a rule index for step_indexed.
 
-    episode visit set: digests of the ground states entered since the episode started. reset()
-    called by the learner starts an episode and clears it; a step keeps it. With
-    filter_successors on, step_indexed draws among the successors of the chosen rule that are
-    not in it (all of them if none is new). The set itself draws no random number.
-    next_successor: when a policy sets it to one successor of the current state, the next
-    step_indexed goes there (no random draw) and clears it.
-    Both change the successor distribution; DQNLearner sets them only with successor_choice "policy".
-    start_policy: when set, reset() without a state asks start_policy.choose(self) for the
-    episode start (None: init).
-    rng: the generator of the successor draws of step and step_indexed (default: the random
-    module, the stream shared with the learner).
+    The attributes below change how successors or episode starts are chosen.
 
-    action representation:
-    - (qtable) obs_act term (label + substitution binding)
-    - (DQN) rule index (0 ~ len(rules)-1)
+    Attributes:
+        next_successor: Successor that the next step_indexed enters; it is then set to None.
+        filter_successors: If True, step_indexed draws among the successors not visited in the
+            episode, or among all of them when every one was visited.
+        start_policy: StartPolicy that chooses the ground state of a reset without to_state.
+        rng: Generator of the successor draws; the random module by default.
+
+    Args:
+        m: Maude module that defines obs, reward and the goal.
+        goal: Goal proposition as a string.
+        initializer: Function that returns the initial state as a string.
     """
 
     start_policy = None
@@ -50,10 +47,14 @@ class MaudeEnv():
 
 
     def reset(self, to_state=None):
-        """
-        reset env to init or given state
-        (arg) to_state: maude term to reset to (init() if none)
-        (return) obs {G_state, state, actions}
+        """Start an episode and return its first observation.
+
+        Args:
+            to_state: Ground state to start from, as a Maude term. None stands for the choice of
+                start_policy if one is set, and for the initial state otherwise.
+
+        Returns:
+            The dict of get_obs.
         """
 
         if to_state is None and self.start_policy is not None:
@@ -87,10 +88,18 @@ class MaudeEnv():
     
 
     def step(self, action):
-        """
-        take action step using action term (for qtable)
-        (arg) action term to apply
-        (return) tuple (obs, reward, done)
+        """Apply an action term.
+
+        When the action leads to several successors, one is drawn uniformly.
+
+        Args:
+            action: One of the terms in the actions of get_obs.
+
+        Returns:
+            (dict of get_obs, reward, done) after the step.
+
+        Raises:
+            Exception: If the action does not apply to the current ground state.
         """
 
         next_states = [s for s, a in self.nbrs if a.equal(action)]
@@ -101,9 +110,11 @@ class MaudeEnv():
     
 
     def get_obs(self):
-        """
-        get current observation
-        (return) dict {G_state, state, actions}
+        """Return the current state of the environment as a dict.
+
+        Returns:
+            G_state is the ground state, state its observation, and actions the list of distinct
+            action terms that apply. All are Maude terms.
         """
 
         acts = [a for _,a in self.nbrs]
@@ -115,12 +126,12 @@ class MaudeEnv():
 
 
     def is_done(self):
-        """check if current state satisfies goal or is terminal (no applicable rule)"""
+        """Return whether the ground state satisfies the goal or has no applicable rule."""
         return self.success or self.nbrs == []
 
 
     def _enter(self, state):
-        """move to a successor within the current episode"""
+        """Move to a successor within the current episode."""
         self._stepping = True
         try:
             return self.reset(state)
@@ -129,7 +140,7 @@ class MaudeEnv():
 
 
     def digest(self, term):
-        """digest of a ground state, taken from its reduced form (successors from apply are not reduced)"""
+        """Return a digest of a ground state, equal for terms with the same reduced form."""
         p = term.prettyPrint(0)
         k = hashlib.blake2b(p.encode(), digest_size=16).digest()
         d = self._digests.get(k)
@@ -143,7 +154,7 @@ class MaudeEnv():
 
 
     def fresh_rules(self):
-        """indices of the rules with at least one successor not visited in this episode"""
+        """Return the indices of the rules with a successor not visited in this episode."""
         if self._fresh is None:
             labels = {self._extract_label(a) for s, a in self.nbrs if self.digest(s) not in self.visited}
             self._fresh = {i for i, label in enumerate(self.rules) if label in labels and self._action_mask[i]}
@@ -151,29 +162,32 @@ class MaudeEnv():
     
 
     def get_reward(self):
-        """compute reward for current state"""
+        """Return the reward that the module gives to the current observation."""
         t = self.m.parseTerm(f'reward({self.state.prettyPrint(0)})')
         t.reduce()
         return t.toFloat()
 
     
     def action_mask(self):
-        """
-        get binary mask of legal actions for DQN - uses cached mask computed in reset()
-        (return) list of binary values for each rule: legal(1) or not(0)
-        """
+        """Return a list with 1 for each rule that applies to the ground state and 0 otherwise."""
         return self._action_mask
     
 
     def step_indexed(self, action_idx):
-        """
-        take action step by rule index (for DQN)
-        (arg) action_idx: index of self.rules -> applicable as self.rules[action_idx]
-        (return) tuple (obs, reward, done) as result of selected action
+        """Apply a rule given by its index.
 
-        An action is a rule index, not a rule match. When the rule has several matches, one successor is
-        drawn uniformly (self.rng), so a Q value learned for the action estimates the mean over the
-        matches, not the best match.
+        An action stands for all matches of a rule. When the rule has several matches, one successor
+        is drawn uniformly, unless next_successor or filter_successors is set.
+
+        Args:
+            action_idx: Index into rules.
+
+        Returns:
+            (dict of get_obs, reward, done) after the step.
+
+        Raises:
+            ValueError: If the index is too large, the rule does not apply, or next_successor is not
+                a successor of the rule.
         """
 
         if action_idx >= len(self.rules):
@@ -211,11 +225,7 @@ class MaudeEnv():
 
 
     def obs(self, term):
-        """
-        compute state obs (abstraction) term - of ground state term
-        (arg) maude term to reduce
-        (return) state obs term reduced
-        """
+        """Return the observation of a ground state as a reduced Maude term."""
 
         term = self.m.parseTerm('obs(' + term.prettyPrint(0) + ')')
         term.reduce()
@@ -223,10 +233,11 @@ class MaudeEnv():
 
 
     def obs_act(self, label, subs):
-        """
-        compute action obs term - from rule label and substitution
-        (arg) label: rule label / subs: list of (var, val) pairs
-        (return) action obs term reduced
+        """Return the action term of a rule match.
+
+        Args:
+            label: Rule label.
+            subs: Substitution of the match, as pairs of a variable and its value.
         """
 
         bindings = ' ; '.join([

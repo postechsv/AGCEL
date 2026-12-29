@@ -1,13 +1,19 @@
+"""Encode observations, read trace and value files, and compare value functions."""
+
 import maude
 import numpy as np
 import torch
 from scipy.stats import spearmanr
 
 def extract_predicate_vector(obs_term): # [("critLHS", True), ("waitLHS", False)]
-    """
-    extract predicate values from observation term
-    (arg) obs_term: maude term - obs(pred1 : true ; pred2 : false)
-    (return) list of (predicate name, bool value) tuples - [("critLHS", True), ("waitLHS", False)]
+    """Return the propositions of an observation with their truth values.
+
+    Args:
+        obs_term: Observation as a Maude term.
+
+    Returns:
+        A list of (proposition name, bool) pairs, for example
+        [("critLHS", True), ("waitLHS", False)].
     """
 
     preds = []
@@ -25,19 +31,15 @@ def extract_predicate_vector(obs_term): # [("critLHS", True), ("waitLHS", False)
     return preds
 
 def build_vocab(env):   # ["critLHS", "waitLHS"]
-    """
-    build vocabulary of predicate names from env
-    (return) list of unique predicate names - ["critLHS", "waitLHS"]
-    """
+    """Return the vocabulary: the sorted proposition names of the current observation of env."""
 
     return sorted({name for name, _ in extract_predicate_vector(env.get_obs()['state'])})
 
 def make_encoder(vocab):
-    """
-    create state encoder function
-    (arg) vocab: list of predicate names - ["critLHS", "waitLHS"]
-    (return) function that converts maude term to torch tensor;
-        whose output is binary vector where 1 if predicate true, 0 if false.
+    """Return a function that encodes an observation as a tensor of zeros and ones.
+
+    The tensor has one entry for each name in vocab, in that order. A proposition that is not in
+    vocab is ignored, and a name that the observation does not contain is encoded as 0.
     """
 
     idx = {n:i for i,n in enumerate(vocab)}
@@ -52,10 +54,13 @@ def make_encoder(vocab):
     return encode
 
 def parse_trace(file_path):
-    """
-    parse Maude search trace file.
-    (arg) trace file path (extracted from maude search command)
-    (return) trace - list of (state, action, next_state) tuples
+    """Read a path printed by the Maude command show path.
+
+    Args:
+        file_path: File with the output of the command; the states have the sort Conf.
+
+    Returns:
+        A list of (state, rule label, next state) tuples of strings.
     """
 
     trace = []
@@ -98,9 +103,10 @@ def parse_trace(file_path):
     return trace
 
 def parse_qtable_file(filepath):
-    """
-    parse qtable value function file (.agcel)
-    (return) dict mapping state -> value
+    """Read a value function written by QLearner.dump_value_function.
+
+    Returns:
+        A dict from the observation, as a string, to its value, or None if the file does not exist.
     """
 
     import os
@@ -116,10 +122,16 @@ def parse_qtable_file(filepath):
     return entries
 
 def compare_qtable_dqn(qtable_file, dqn, m, readout="per-obs"):
-    """
-    compare qtable and DQN value functions using Spearman rank correlation:
-    measures how well DQN ordering of states matches qtable entry ordering
-    (higher correlation -> DQN generalizes similarly to qtable)
+    """Print the Spearman rank correlation between a Q-table and a deep Q-network.
+
+    The two value functions are compared on the observations of the Q-table file. The value cache
+    of dqn is cleared first.
+
+    Args:
+        qtable_file: Path of the Q-table file without its extension .agcel.
+        dqn: Trained DQNLearner.
+        m: Maude module that parses the observations.
+        readout: Readout of the network, as in DQNLearner.get_value_function.
     """
     dqn.value_cache.clear()
 
