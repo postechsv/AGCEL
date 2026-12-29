@@ -1,3 +1,37 @@
+"""Learn value functions for a Maude model with Q-tables and a deep Q-network.
+
+Usage:
+    python3 train.py <maude_model> <init_term> <goal_prop> <num_samples> <output_file_prefix>
+        [trace_path]
+    python3 train.py <maude_model> <init_term> <goal_prop> <num_samples> <output_file_prefix>
+        sweep <lr> <gamma> <tau> <epsilon_end> <epsilon_decay> <target_update_freq>
+        <goal_ratio> <batch_size> <buffer_size>
+
+The first form trains a Q-table and a deep Q-network, and with a trace also a Q-table that
+starts from the trace. The second form trains only the network, with the given hyperparameters.
+
+Arguments:
+    maude_model: Maude file; the last module it loads is the model.
+    init_term: Initial state, a term of the model.
+    goal_prop: Goal proposition; an episode ends when it holds.
+    num_samples: Number of training episodes for each method.
+    output_file_prefix: Path and name prefix of the files written; the folder must exist.
+    trace_path: Path to a goal state, as printed by the Maude command show path.
+
+Environment:
+    AGCEL_SEED: Integer seed of the random generators. Without it, results vary between runs.
+
+Files written:
+    <prefix>-c.agcel: Value function of the Q-table.
+    <prefix>-c-d.pt: Networks and training state.
+    <prefix>-c-v.json: Vocabulary of the network.
+    <prefix>-o<n>.agcel: Value function of the Q-table that starts from the trace. <n> is the
+        part of trace_path after its last "-", without the extension. A trace_path without
+        "-" gives <prefix>-oracle.agcel.
+    <prefix>-c-d-<values>.pt, <prefix>-c-v-<values>.json: The network files of the second form,
+        where <values> lists the hyperparameters.
+"""
+
 import maude
 from AGCEL.MaudeEnv import MaudeEnv
 from AGCEL.QLearning import QLearner
@@ -5,11 +39,8 @@ from AGCEL.DQNLearning import DQNLearner
 from AGCEL.common import build_vocab, make_encoder, compare_qtable_dqn
 import os, sys, json, time, subprocess, numpy as np
 
-# Usage:
-# python3 train.py <maude_model> <init_term> <goal_prop> <num_samples> <output_file_prefix> [trace_path]
-# python3 train.py <maude_model> <init_term> <goal_prop> <num_samples> <output_file_prefix> sweep <lr> <gamma> <tau> <epsilon_end> <epsilon_decay> <target_update_freq> <goal_ratio> <batch_size> <buffer_size>
-
 def run_oracle():
+    """Train a Q-table that starts from the trace and write its value function."""
     print('\nMethod: Warm (With Oracle)')
     print('-' * 40)
 
@@ -30,6 +61,7 @@ def run_oracle():
     print(f'  Value Function  : {out_file}')
 
 def run_cold():
+    """Train a Q-table without a trace and write its value function."""
     print('\nMethod: Cold (No Oracle)')
     print('-' * 40)
 
@@ -54,13 +86,18 @@ def run_dqn(learning_rate=5e-4,
             batch_size=64,
             buffer_size=10000,
             sweep_suffix=None):
+    """Train a deep Q-network, write it with its vocabulary, and return the learner.
+
+    The parameters are those of DQNLearner. With sweep_suffix, the names of the files written end
+    in this suffix.
+    """
     print('\nMethod: DQN')
     print('-' * 40)
     
     vocab = build_vocab(env)
     dqn = DQNLearner(
         state_encoder=make_encoder(vocab),
-        input_dim=len(vocab),       # input_dim = len(vocab) = number of predicates
+        input_dim=len(vocab),       # input_dim = len(vocab) = number of propositions
         num_actions=len(env.rules), # output_dim = num_actions = len(env.rules) = number of rules
         learning_rate=learning_rate,
         gamma=gamma,
@@ -117,7 +154,7 @@ if __name__ == "__main__":
     num_samples  = int(sys.argv[4])
     output_pref  = sys.argv[5]
 
-    # fixed seed for reproducible runs (AGCEL_SEED); unset = nondeterministic
+    # AGCEL_SEED fixes the seeds; without it, results vary between runs
     _seed = os.environ.get("AGCEL_SEED")
     if _seed is not None:
         _seed = int(_seed)

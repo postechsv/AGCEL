@@ -1,31 +1,28 @@
 #!/usr/bin/env python3
-"""Generate the parts of the PROMELA semantics that are derived from its rules, and the
-action-recording variants of benchmark files.
+"""Generate the parts of the PROMELA semantics that are derived from its rules.
 
-canStep, in semantics/promela-semantics.maude between the BEGIN canStep / END canStep lines:
-canStep(GS) is true when some rule other than [loose] can rewrite GS. K gives [loose] the
-attribute owise, a Maude rule cannot carry it, so [loose] has the condition not canStep(...).
-The block holds one equation per rule other than [loose], with the left-hand side and the
-condition of that rule, and canStep(GS) = false [owise].
-
-semantics/promela-semantics-act.maude (module PROMELA-SEMANTICS-ACT) is PROMELA-SEMANTICS with
-the last executed action recorded in the configuration: every rule matches last(LA) and writes
-last(exec(<label>, tag(<pid>), prefix(<k>, propKsize))), where <pid> and <k> are the pid and
-the computation, before the step, of the process that acted. That process is the first
-proc(pid(P) ... k(KT) ...) of the left-hand side; a rule that matches no process (NO_PROCESS)
-records the pid it affects and an empty computation. LA ranges over the kind [Action]: a rule
-applies whatever was recorded before. initT gets last(noAct). The vocabulary (sorts, last,
-exec, prefix, propKsize, tag) is hand-written in semantics/promela-action.maude.
-
-A benchmark file (safety search or RL analysis layer) is turned into its variant over
-PROMELA-SEMANTICS-ACT by replacing the imports and adding last(noAct) to its init terms
-(the constants whose name starts with init).
-
-  gen_promela_act.py semantics            rewrite the canStep block and semantics/promela-semantics-act.maude
-  gen_promela_act.py semantics --check    exit 1 if either is not what would be generated
-  gen_promela_act.py rules                the acting process each rule records
+Usage:
+  gen_promela_act.py semantics            write the canStep block and promela-semantics-act.maude
+  gen_promela_act.py semantics --check    write nothing; exit 1 if either one is out of date
+  gen_promela_act.py rules                print the acting process that each rule records
   gen_promela_act.py file <in.maude> <out.maude> [--focus IDS] [--ksize N]
+                                          write a benchmark file over the recording semantics
+
+canStep(GS) is true when some rule other than [loose] can rewrite the configuration GS. Rule
+[loose] has the condition not canStep(...), the counterpart of its K attribute owise. The
+block in semantics/promela-semantics.maude has one equation for each other rule, with the
+left-hand side and the condition of that rule.
+
+semantics/promela-semantics-act.maude is the same semantics with the last action recorded in
+the configuration: the rule label, the pid of the acting process, and the first propKsize
+items of its computation before the step.
+
+The command file replaces the imports of a benchmark file by the recording semantics and adds
+last(noAct), "no action so far", to its initial terms.
+  --focus IDS   focus pids as digits, for example 01, or mt for none
+  --ksize N     value of propKsize
 """
+
 import os, re, sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -55,7 +52,14 @@ CS_END = '  --- END canStep\n'
 
 
 def balanced(s, i, op, cl):
-    """index just past the bracket closing the one opening at s[i]"""
+    """Return the index after the bracket that closes the one at s[i].
+
+    Args:
+        s: Text to scan.
+        i: Index of an opening bracket.
+        op: Opening bracket character.
+        cl: Closing bracket character.
+    """
     assert s[i] == op, s[i:i + 20]
     d = 0
     for j in range(i, len(s)):
@@ -67,7 +71,12 @@ def balanced(s, i, op, cl):
 
 
 def acting(label, lhs):
-    """(pid variable, computation before the step) recorded by the rule with this left-hand side"""
+    """Return the pid variable and the computation that a rule records.
+
+    Args:
+        label: Rule label.
+        lhs: Left-hand side of the rule.
+    """
     m = re.search(r'\bproc\(pid\((\w+)\)', lhs)
     if m is None:
         pid = NO_PROCESS[label]
@@ -81,7 +90,7 @@ def acting(label, lhs):
 
 
 def rule_blocks(text):
-    """[(label, start, end)] of the rule statements"""
+    """Return (label, start, end, start of the left-hand side) for every rule in text."""
     out = []
     for m in RULE.finditer(text):
         e = re.compile(r' \.[ \t]*\n').search(text, m.end())
@@ -90,8 +99,13 @@ def rule_blocks(text):
 
 
 def rule_parts(label, block, body):
-    """(head, left-hand side, arrow line, right-hand side, the rest: ' .' or the condition) of
-    the rule statement `block`, whose left-hand side starts at offset `body`"""
+    """Split a rule into head, left-hand side, arrow, right-hand side and the rest.
+
+    Args:
+        label: Rule label, for error messages.
+        block: Text of the rule.
+        body: Index in block where the left-hand side starts.
+    """
     head, rest = block[:body], block[body:]
     arrows = list(re.finditer(r'\n[ \t]*=>[ \t]*\n', rest))
     assert len(arrows) == 1, label
@@ -104,7 +118,13 @@ def rule_parts(label, block, body):
 
 
 def condition(label, head, tail):
-    """the condition of a rule statement ('' for an unconditional rule)"""
+    """Return the condition of a rule, or an empty string for an unconditional one.
+
+    Args:
+        label: Rule label, for error messages.
+        head: First part returned by rule_parts.
+        tail: Last part returned by rule_parts.
+    """
     t = tail.strip()
     assert t.endswith('.'), label
     c = t[:-1].strip()
@@ -113,7 +133,10 @@ def condition(label, head, tail):
 
 
 def record(label, block, body):
-    """the rule statement `block` (its left-hand side starts at offset `body`) with the action recorded"""
+    """Return a rule that records its action, with the pid variable and the computation recorded.
+
+    The arguments are those of rule_parts.
+    """
     head, lhs, arrow, rhs, tail = rule_parts(label, block, body)
     i, j = lhs.index('['), rhs.index('[')
     pid, k = acting(label, lhs)
@@ -124,7 +147,7 @@ def record(label, block, body):
 
 
 def canstep(text):
-    """(the canStep block of the rules in `text`, the labels it has an equation for)"""
+    """Return the canStep block for the rules in text, and the labels that have an equation."""
     L = [CS_BEGIN.rstrip('\n'),
          '  --- canStep(GS): some rule other than [loose] can rewrite GS. One equation per rule, with',
          '  --- the left-hand side and the condition of that rule; false when none of them applies.',
@@ -148,7 +171,7 @@ def canstep(text):
 
 
 def with_canstep(text):
-    """`text` (promela-semantics.maude) with its canStep block regenerated from its rules"""
+    """Return the text of promela-semantics.maude with a newly generated canStep block."""
     assert text.count(CS_BEGIN) == 1 and text.count(CS_END) == 1
     a = text.index(CS_BEGIN)
     b = text.index(CS_END, a) + len(CS_END)
@@ -156,12 +179,17 @@ def with_canstep(text):
 
 
 def strip_comments(text):
+    """Return text without its comment lines and without repeated blank lines."""
     lines = [l for l in text.split('\n') if not l.lstrip().startswith(('---', '***'))]
     return re.sub(r'\n{3,}', '\n\n', '\n'.join(lines))
 
 
 def semantics(text):
-    """(module text, [(label, pid variable, computation)])"""
+    """Return the recording semantics for the text of promela-semantics.maude.
+
+    Returns:
+        The text of the module, and a list of (label, pid variable, computation) for the rules.
+    """
     out, pos, info = [], 0, []
     for label, s, e, body in rule_blocks(text):
         new, pid, k = record(label, text[s:e], body - s)
@@ -195,9 +223,14 @@ MODULE = re.compile(r'^f?mod [^\n]* is\n.*?^endf?m[ \t]*\n', re.M | re.S)
 
 
 def act_file(text, src_dir, focus=None, ksize=None):
-    """the variant of a benchmark file over PROMELA-SEMANTICS-ACT. focus (a list of pids) and
-    ksize, when given, are written as equations into the module that imports the semantics;
-    an analysis file gets them from the module that runs it."""
+    """Return a benchmark file over the recording semantics.
+
+    Args:
+        text: Text of the benchmark file.
+        src_dir: Folder that its load commands refer to.
+        focus: List of focus pids to set in the file, or None to leave them unset.
+        ksize: Value of propKsize to set in the file, or None to leave it unset.
+    """
     def load(m):
         p = os.path.normpath(os.path.join(src_dir, m.group(1) + '.maude'))
         b = os.path.basename(p)
@@ -230,10 +263,14 @@ def act_file(text, src_dir, focus=None, ksize=None):
 
 
 def props_module(note, lists):
-    """module ARM-PROPS over MODEL: for each (list name, short name, [(proposition, the same
-    in mixfix form)]) a PropList constant; with a short name, a proposition is entered as
-    <short name>(i) and defined by S |= <short name>(i) = S |= <proposition>, which keeps
-    observation terms small"""
+    """Return the text of a module ARM-PROPS with lists of propositions over MODEL.
+
+    Args:
+        note: Comment lines for the head of the module.
+        lists: One (list name, short name, propositions) for each list, where a proposition is a
+            pair of its prefix and its readable form. With a short name, the list holds
+            <short name>(i) in place of the i-th proposition.
+    """
     L = ['*** GENERATED by scripts/run_extended_exp.py (gen_promela_act.props_module) -- do not edit by hand.']
     L += [f'*** {n}' for n in note]
     L += ['', 'mod ARM-PROPS is', '  pr MODEL .', '  var S : State .']
@@ -252,6 +289,7 @@ def props_module(note, lists):
 
 
 def main():
+    """Run the command given on the command line."""
     a = sys.argv[1:]
     if a[:1] == ['semantics']:
         old = open(SRC).read()

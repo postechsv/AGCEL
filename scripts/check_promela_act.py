@@ -1,33 +1,33 @@
 #!/usr/bin/env python3
-"""Regression for the generated parts of the PROMELA semantics: canStep, the condition of
-[loose], and the action-recording semantics (PROMELA-SEMANTICS-ACT).
+"""Check the PROMELA semantics and the parts of it that are generated.
 
-  sync         the canStep block of semantics/promela-semantics.maude and
-               semantics/promela-semantics-act.maude are what gen_promela_act.py generates;
-               canStep has one equation per rule other than [loose];
-               semantics/promela-obs-generated.maude is what promela-rule-extract.maude prints
-  sync --write-hook   the same, after rewriting semantics/promela-obs-generated.maude
-  load         the semantics files load with no message other than the known ones (ambiguous
-               parses of the declaration rules, the preregularity notes of the list sorts)
-  prefix       prefix(K, N) on a hand-built computation, N = 0, 1, 2 and larger than K
-  tests        tests / tests-extended / tests-all / tests-init give, over PROMELA-SEMANTICS-ACT,
-               the results they give over PROMELA-SEMANTICS once last(...) is removed
-  safety       the six safety files: every search has the same verdict over both modules; the
-               state counts over PROMELA-SEMANTICS-ACT are printed for propKsize 0, 1, 2
-  transitions  from the initial states of the safety files, of the test files and of the
-               atomicity files: for every reachable configuration and every rule label, the
-               successors over PROMELA-SEMANTICS-ACT without last(...) are the successors over
-               PROMELA-SEMANTICS, and every successor carries
-               last(exec(label, tag(pid), prefix(computation of that pid before the step, propKsize)));
-               over both modules canStep is true exactly in the configurations a rule other
-               than [loose] can rewrite, and [loose] applies only where canStep is false
-  atomic       semantics/tests-atomic.maude gives the verdicts of its Expect lines, and the
-               examples that depend on atomic blocks give theirs, over both modules
-  props        on the dining philosophers analysis layer: execP / execKP are false initially,
-               hold after the matching step, and are listed in obs(init)
+Usage:
+    check_promela_act.py [check ...]
+    check_promela_act.py sync --write-hook
 
-  check_promela_act.py [check ...]        all checks when none is named; exit 1 on a failure
+Without a name every check runs. The exit code is 1 if one fails. Several checks compare the
+semantics with the generated recording semantics, which keeps the last action in the state.
+
+Checks:
+    sync: The generated files in semantics/ are what their generators write.
+    load: The semantics loads with no message other than the known ones.
+    prefix: The function prefix returns the first items of a computation.
+    tests: The test files in semantics/ give the same results over both semantics.
+    safety: Every search of the two-process models has the same verdict over both semantics.
+    transitions: The reachable configurations of the models and tests, up to 20,000 for each
+        start, have the same successors over both semantics, the recorded action is the one
+        applied, and canStep is true exactly where a rule other than [loose] applies.
+    atomic: The searches that depend on atomic blocks give the expected verdicts.
+    props: The propositions execP and execKP hold after the matching step and not before.
+
+Environment:
+    MAUDE: Path of the Maude executable, /usr/local/bin/maude by default.
+
+Files written:
+    None, apart from semantics/promela-obs-generated.maude with --write-hook, if it is out of
+    date.
 """
+
 import ast, json, os, re, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -60,6 +60,7 @@ EXTRA = [
 
 
 def maude(path, cwd):
+    """Run Maude on a file in the folder cwd and return its standard output and error output."""
     env = dict(os.environ, MAUDE_LIB=SEM)
     r = subprocess.run([MAUDE, '-no-banner', '-batch', path], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                        capture_output=True, text=True)
@@ -67,12 +68,13 @@ def maude(path, cwd):
 
 
 def blocks(out):
-    """the output of each command"""
+    """Return the output of each command as a list."""
     out = re.sub(r'^Bye\.\s*\Z', '', out, flags=re.M)
     return [b for b in re.split(r'^={10,}$', out, flags=re.M) if b.strip()]
 
 
 def strip_last(s):
+    """Return the text s without its last(...) items."""
     while True:
         i = s.find('last(')
         if i < 0:
@@ -81,8 +83,11 @@ def strip_last(s):
 
 
 def results(out):
-    """per command: for a search whether it has a solution, otherwise the result without
-    last(...); rewrite counts, state numbers and whitespace are dropped"""
+    """Return the result of each command in a Maude output.
+
+    For a search the result says whether there is a solution. For other commands it is the term
+    without last(...), white space and statistics.
+    """
     res = []
     for b in blocks(out):
         b = re.sub(r'rewrites: \d+ in \d+ms cpu \(\d+ms real\) \([\d~]+\s+rewrites/second\)', '', b)
@@ -94,7 +99,7 @@ def results(out):
 
 
 def act_test(text):
-    """a test file over PROMELA-SEMANTICS-ACT: explicit start configurations get last(noAct)"""
+    """Return the text of a test file over the recording semantics."""
     text = text.replace('load promela-semantics.maude .', f'load {gen.DST} .\n'
                         'mod PROMELA-SEMANTICS-ACT-T is\n  protecting PROMELA-SEMANTICS-ACT .\n'
                         '  eq focusIds = mt .\n  eq propKsize = 0 .\nendm')
@@ -111,7 +116,7 @@ HOOK = os.path.join(SEM, 'promela-obs-generated.maude')
 
 
 def hook_text():
-    """the module promela-rule-extract.maude prints for the rules of PROMELA-SEMANTICS"""
+    """Return the module that promela-rule-extract.maude prints for the rules of the semantics."""
     r = subprocess.run([MAUDE, '-no-banner', '-no-advise', '-no-wrap', '-batch', 'promela-rule-extract.maude'], cwd=SEM,
                        env=dict(os.environ, MAUDE_LIB=SEM), stdin=subprocess.DEVNULL, capture_output=True, text=True)
     out = r.stdout
@@ -120,6 +125,7 @@ def hook_text():
 
 
 def check_sync(write_hook=False):
+    """Run the check sync, first updating promela-obs-generated.maude if write_hook is set."""
     hook = hook_text()
     if write_hook and open(HOOK).read() != hook:
         with open(HOOK, 'w') as f:
@@ -139,8 +145,7 @@ def check_sync(write_hook=False):
 
 
 def check_load(tmp):
-    """a comment line that starts with ( opens a bracket comment, a stray token is skipped with a
-    warning only: such messages must not go unnoticed"""
+    """Run the check load."""
     _, err = maude(os.path.join(SEM, 'promela-agcel.maude'), SEM)
     err = re.sub(r'\x1b\[[0-9;]*m', '', err)
     msgs = re.findall(r'^(?:Warning|Error|Advisory):.*$', err, re.M)
@@ -155,6 +160,7 @@ def check_load(tmp):
 
 
 def check_prefix(tmp):
+    """Run the check prefix with files in the folder tmp."""
     k = "#rel ~> (@[ # true ~> #rel ] @[ # false ~> .K ]) ~> #wait"
     want = {0: '.K', 1: '#rel', 2: '#rel ~> (@[ # true ~> #rel ] @[ # false ~> .K ])', 3: k, 9: k}
     p = os.path.join(tmp, 'prefix.maude')
@@ -170,6 +176,7 @@ def check_prefix(tmp):
 
 
 def check_tests(tmp):
+    """Run the check tests with files in the folder tmp."""
     ok = True
     for t in TESTS:
         src = os.path.join(SEM, t + '.maude')
@@ -189,7 +196,7 @@ def check_tests(tmp):
 
 
 def verdicts(out):
-    """per search: whether it has a solution, and the number of states it reports last"""
+    """Return for each search whether it has a solution and the last number of states it reports."""
     v = []
     for b in blocks(out):
         if not b.lstrip().startswith('search'): continue
@@ -199,6 +206,7 @@ def verdicts(out):
 
 
 def check_safety(tmp):
+    """Run the check safety with files in the folder tmp."""
     ok = True
     print('safety: file | searches: solution found (states) over PROMELA-SEMANTICS | over PROMELA-SEMANTICS-ACT with propKsize 0 / 1 / 2 (no focus)')
     for b in SAFETY:
@@ -219,7 +227,7 @@ def check_safety(tmp):
 
 
 def start_terms():
-    """[(name, file or None, module, start term)] for the transition check"""
+    """Return (name, file or None, module, start term) for every start of the check transitions."""
     out = []
     for b in SAFETY:
         text = open(os.path.join(BP, b + '.maude')).read()
@@ -315,6 +323,7 @@ endm
 
 
 def check_transitions(tmp):
+    """Run the check transitions with files in the folder tmp."""
     _, info = gen.semantics(open(gen.SRC).read())
     pidvar = {l: p for l, p, _ in info}
     nokt = {l: k == '.K' for l, _, k in info}
@@ -387,6 +396,7 @@ def check_transitions(tmp):
 
 
 def check_atomic(tmp):
+    """Run the check atomic with files in the folder tmp."""
     ok = True
     for rel, want, _, _ in ATOMIC:
         src = os.path.join(REPO, rel)
@@ -410,6 +420,7 @@ def check_atomic(tmp):
 
 
 def check_props(tmp):
+    """Run the check props with files in the folder tmp."""
     src = os.path.join(BP, 'dining-philosophers-analysis.maude')
     p = os.path.join(tmp, 'props.maude')
     with open(p, 'w') as f:
@@ -438,6 +449,7 @@ red obs(init) .
 
 
 def main():
+    """Run the checks given on the command line."""
     write_hook = '--write-hook' in sys.argv
     if write_hook: sys.argv.remove('--write-hook')
     checks = dict(sync=lambda t: check_sync(write_hook), load=check_load, prefix=check_prefix, tests=check_tests, safety=check_safety,
