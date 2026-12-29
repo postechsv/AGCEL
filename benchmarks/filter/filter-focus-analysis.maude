@@ -14,11 +14,13 @@ mod MODEL is
 
   --- Defining State Propositions ---
   op twoCrits : -> Prop [ctor] .
+  eq VS ; proc(I, L, crit) proc(J, L, crit) |= twoCrits = true .
   eq VS ; proc(I, L, crit) proc(J, L, crit) PS:ProcSet |= twoCrits = true .
   eq S |= twoCrits = false [owise] .
 
   op waitLHS : -> Prop [ctor] .
-  eq vict(s L, J) VS ; proc(I, L, on) PS |= waitLHS = true .
+  ceq vict(s L, J) VS ; proc(I, L, on) PS |= waitLHS = true
+    if s L < @NL .
   eq S |= waitLHS = false [owise] .
 
   op filterLHS : -> Prop [ctor] .
@@ -42,14 +44,14 @@ mod MODEL is
 
   --- Focus/Star LHS Propositions ---
   ops waitLHSF1 waitLHSF2 waitLHSStar : -> Prop [ctor] .
-  eq  vict(s L, J) VS ; proc(1, L, on) PS |= waitLHSF1 = true .
+  ceq vict(s L, J) VS ; proc(1, L, on) PS |= waitLHSF1 = true  if s L < @NL .
   eq  S |= waitLHSF1 = false [owise] .
   
-  eq  vict(s L, J) VS ; proc(2, L, on) PS |= waitLHSF2 = true .
+  ceq vict(s L, J) VS ; proc(2, L, on) PS |= waitLHSF2 = true  if s L < @NL .
   eq  S |= waitLHSF2 = false [owise] .
   
   ceq vict(s L, J) VS ; proc(I,  L, on) PS |= waitLHSStar = true
-    if I =/= 1 and I =/= 2 .
+    if I =/= 1 and I =/= 2 and s L < @NL .
   eq  S |= waitLHSStar = false [owise] .
   
 
@@ -103,7 +105,7 @@ mod MODEL is
   eq reward(< FV:FeatVec , (twoCrits : true) , FV':FeatVec >) = 1.0 .
   eq reward(MS:MDPState) = 0.0 [owise] .
   var P : Prop . var B : Bool .
-  eq < FV:FeatVec , (P : B) , FV':FeatVec > |= P = B . --- TODO: this may be default
+  eq < FV:FeatVec , (P : B) , FV':FeatVec > |= P = B .
 endm
 
 
@@ -112,7 +114,7 @@ mod FILTER-TEST is
   op goal : -> Prop .
   eq goal = twoCrits .
   ops init2 init3 init4 init5 init6 init7 init : -> Conf .
-  eq init2 = vict(1,0) ; proc(1, 0, on) proc(2, 0, on) . --- safe(no sol). why?
+  eq init2 = vict(1,0) ; proc(1, 0, on) proc(2, 0, on) . --- error with @NL = 1; no rule applies with @NL = 2 (rule wait needs two vict entries)
   eq init3 = vict(1,0) vict(2,0) ; proc(1, 0, on) proc(2, 0, on) proc(3, 0, on) . --- error
   eq init4 = vict(1,0) vict(2,0) vict(3,0) ; proc(1, 0, on) proc(2, 0, on) proc(3, 0, on) proc(4, 0, on) . --- error
   eq init5 = vict(1,0) vict(2,0) vict(3,0) vict(4,0) ; proc(1, 0, on) proc(2, 0, on) proc(3, 0, on) proc(4, 0, on) proc(5, 0, on) . --- error

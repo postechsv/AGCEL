@@ -30,7 +30,7 @@ mod MODEL is
   op deadlock : -> Prop [ctor] .
   ops p0Done p1Done p0Blocked p1Blocked lockFree eat0 eat1 : -> Prop [ctor] .
 
-  --- Termination predicates: process I finished when its <k> is empty (item 5)
+  --- Termination predicates: process I finished when its <k> is empty
   --- NB: the GlobalState [_] pattern is parenthesized so `eq [` is not read as a label
   eq ([ procs(proc(pid(0) INNER-REST k(.K)) PR) CFG ]) |= p0Done = true .
   eq S |= p0Done = false [owise] .
@@ -38,18 +38,18 @@ mod MODEL is
   eq ([ procs(proc(pid(1) INNER-REST k(.K)) PR) CFG ]) |= p1Done = true .
   eq S |= p1Done = false [owise] .
 
-  --- Lock predicate: no process holds the atomic lock (item 5)
+  --- Lock predicate: no process holds the atomic lock
   eq ([ lock(#none) CFG ]) |= lockFree = true .
   eq S |= lockFree = false [owise] .
 
-  --- Store predicates: eat flags (eat0 = loc 2, eat1 = loc 3) (item 5)
+  --- Store predicates: eat flags (eat0 = loc 2, eat1 = loc 3)
   eq ([ store((2 |-> # 1, STR)) CFG ]) |= eat0 = true .
   eq S |= eat0 = false [owise] .
 
   eq ([ store((3 |-> # 1, STR)) CFG ]) |= eat1 = true .
   eq S |= eat1 = false [owise] .
 
-  --- Blocked predicates (item 6): process I is stuck on a loaded branch whose
+  --- Blocked predicates: process I is stuck on a loaded branch whose
   --- head guard G is a non-executable Expr. The loaded form mirrors [fire]'s
   --- k((@[ BS ~> KLOCAL ] BREST) ~> KGLOBAL); isExec verified in promela-functions.
   ceq ([ procs(proc(pid(0) INNER-REST k((@[ G ~> KL ] BR) ~> KG) env(E)) PR)
@@ -62,7 +62,7 @@ mod MODEL is
     if G :: Expr /\ isExec(G, E, ST, NET, 1) = false .
   eq S |= p1Blocked = false [owise] .
 
-  --- Deadlock (item 6): no process can progress. For the 2-proc model this is
+  --- Deadlock: no process can progress. For the 2-proc model this is
   --- both processes blocked; MaudeEnv.is_done()'s no-neighbor check is the
   --- aligned terminal signal for any residual cases.
   op canProgress : GlobalState -> Bool .

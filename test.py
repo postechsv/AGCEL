@@ -1,3 +1,29 @@
+"""Compare searches for a goal state that use different value functions.
+
+Usage:
+    python3 test.py <maude_model> <init_term> <goal_prop> <qtable_file>
+        [--dqn-readout per-obs|all]
+
+The searches are breadth-first search, search with random values (10 runs with fixed seeds),
+search with the Q-table, and search with the deep Q-network. For each one the script prints the
+number of expanded states, the time and whether a goal state was reached. A goal state is one
+that satisfies the proposition goal defined in the model.
+
+Arguments:
+    maude_model: Maude file; the last module it loads is the model.
+    init_term: Initial state, a term of the model.
+    goal_prop: Goal proposition of the model.
+    qtable_file: Path of a value function written by train.py, without its extension .agcel.
+        The network is read from <qtable_file>-d.pt and <qtable_file>-v.json.
+    --dqn-readout: Rules whose Q-values the network search reads: per-obs (default) for those
+        applicable to the observation in training, all for every rule.
+
+Environment:
+    AGCEL_SEED: Integer seed of the random generators.
+
+The script writes no files.
+"""
+
 import maude
 from AGCEL.MaudeEnv import MaudeEnv
 from AGCEL.QLearning import QLearner
@@ -8,11 +34,8 @@ import os, sys, re, json, time, subprocess, random
 import torch
 torch.set_grad_enabled(False)
 
-# Usage:
-# python3 test.py <maude_model> <init_term> <goal_prop> <qtable_file> [--dqn-readout per-obs|all]
-
 def run_bfs(m, env, n0):
-    """run BFS (search with score 0 for all states)"""
+    """Search breadth-first by giving every state the same value."""
     V0 = lambda obs_term, g_state=None: 0
     V0.needs_obs = False
 
@@ -22,12 +45,12 @@ def run_bfs(m, env, n0):
     res0 = Search().search(n0, V0, 9999)
     end_time = time.perf_counter()
     elapsed_ms = (end_time - start_time) * 1000
-    print(f'  States          : {res0[2]}')
+    print(f'  States          : {res0[-1]}')
     print(f'  Time            : {elapsed_ms:.3f} ms')
     print(f'  Goal            : {"reached" if res0[0] else "not reached"}')
 
 def run_random(m, env, n0, n_runs=10, base_seed=42):
-    """run search with random score, averaged over n_runs with fixed seeds"""
+    """Search with random values and print the averages over n_runs seeds from base_seed on."""
     print('\nMethod: Random')
     print('-' * 40)
 
@@ -45,7 +68,7 @@ def run_random(m, env, n0, n_runs=10, base_seed=42):
         res = Search().search(n0, Vr, 9999)
         end_time = time.perf_counter()
 
-        total_states += res[2]
+        total_states += res[-1]
         total_time += (end_time - start_time) * 1000
         if res[0]:
             goal_count += 1
@@ -58,8 +81,13 @@ def run_random(m, env, n0, n_runs=10, base_seed=42):
     print(f'  Goal            : {goal_count}/{n_runs} reached')
 
 def assert_same_vocabulary(saved, env, source):
-    """the propositions a value was learned over must be those of the model it is used on, as an
-    ordered list: with other propositions the value would be read for the wrong observations"""
+    """Raise ValueError unless saved is the vocabulary of env, in the same order.
+
+    Args:
+        saved: Proposition names of a value function.
+        env: MaudeEnv of the model to search.
+        source: File name for the error message.
+    """
     here = build_vocab(env)
     if list(saved) != here:
         only_value = [x for x in saved if x not in here][:3]
@@ -69,7 +97,7 @@ def assert_same_vocabulary(saved, env, source):
 
 
 def run_qtable(m, env, n0, qtable_file):
-    """run search with qtable heuristic"""
+    """Search with the value function in <qtable_file>.agcel."""
     learner = QLearner()
     learner.load_value_function(qtable_file + '.agcel', m)
     for t in learner.v_dict:   # every stored observation must list the propositions of this model
@@ -82,12 +110,12 @@ def run_qtable(m, env, n0, qtable_file):
     res = Search().search(n0, V, 9999)
     end_time = time.perf_counter()
     elapsed_ms = (end_time - start_time) * 1000
-    print(f'  States          : {res[2]}')
+    print(f'  States          : {res[-1]}')
     print(f'  Time            : {elapsed_ms:.3f} ms')
     print(f'  Goal            : {"reached" if res[0] else "not reached"}')
 
 def run_dqn(m, env, n0, qtable_file):
-    """load DQN model for search"""
+    """Return a DQNLearner with the network and vocabulary stored for qtable_file."""
     mobj = re.search(r'(.+?)(-c|-o\d+|-oracle)?$', qtable_file)
     base_prefix = mobj.group(1) + mobj.group(2) if mobj.group(2) else qtable_file
 
@@ -111,10 +139,17 @@ def run_dqn(m, env, n0, qtable_file):
     return dqn
 
 def run_dqn_mode(m, env, n0, qtable_file, mode="dqn", readout="per-obs"):
-    """
-    run search with DQN heuristic
-    mode: "zero" (all zero), "random" (random value), "dqn" (trained value)
-    readout: how the trained value is read from the network outputs ("per-obs" or "all")
+    """Search with the value function of the deep Q-network.
+
+    With mode "dqn" the values are also compared with those of the Q-table.
+
+    Args:
+        m: Maude module of the model.
+        env: MaudeEnv of the model.
+        n0: Node of the initial state.
+        qtable_file: As on the command line.
+        mode: "dqn", "zero" or "random", as in DQNLearner.get_value_function.
+        readout: "per-obs" or "all", as in DQNLearner.get_value_function.
     """
     dqn = run_dqn(m, env, n0, qtable_file)
     dqn.value_cache.clear()
@@ -131,7 +166,7 @@ def run_dqn_mode(m, env, n0, qtable_file, mode="dqn", readout="per-obs"):
     res = Search().search(n0, V_dqn, 9999)
     end_time = time.perf_counter()
     elapsed_ms = (end_time - start_time) * 1000
-    print(f'  States          : {res[2]}')
+    print(f'  States          : {res[-1]}')
     print(f'  Time            : {elapsed_ms:.3f} ms')
     print(f'  Goal            : {"reached" if res[0] else "not reached"}')
 
@@ -154,7 +189,7 @@ if __name__ == "__main__":
     prop  = sys.argv[3]
     qtable_file = sys.argv[4]
 
-    # fixed seed for reproducible runs (AGCEL_SEED); unset = nondeterministic
+    # AGCEL_SEED fixes the seeds; without it, results vary between runs
     _seed = os.environ.get("AGCEL_SEED")
     if _seed is not None:
         _seed = int(_seed)

@@ -1,6 +1,6 @@
 load dining-philosophers-action-analysis .
 
---- E2 arm B: action-augmented system, enabled + execP observation
+--- action-augmented system, enabled + execP observation
 mod DINING-PHILOSOPHERS-ACTION-EXECP is
   including ACTION-EXECP .
   eq focusIds = 1, 2 .

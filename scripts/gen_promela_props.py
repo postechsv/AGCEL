@@ -1,68 +1,47 @@
 #!/usr/bin/env python3
-"""Proposition lists of an arm, generated from the program text of a model and from the rules.
+"""Generate lists of propositions about what the processes of a PROMELA model execute.
 
-The lists say what a process is about to do (kPre: the first propKsize items of its
-computation) or what was done last (execP: the rule label; execKP: the first propKsize items
-of the computation the acting process had). Which items can occur follows from the text of
-each process alone. For every process of the initial configuration the generator closes its
-computation, taken by itself, under what each rule of the semantics does to the computation
-of the process it acts on:
+The computation of a process is the list of items it has still to execute. The generator takes
+the computation of each process in the initial configuration and follows the rules of the
+semantics that act on it. It evaluates no guard and visits no state of the model, so a list can
+contain a computation that the model never reaches. It stops with an error at process creation,
+declarations and goto.
 
-  [load-seq] [load-atomic] [load-if] [load-do] [load-basic] [load-goto] [load-break]
-        a statement at the head becomes load(B, ...), for B = true and for B = false
-  [fire]      a loaded branch @[ BS ~> K ] becomes effect(BS, nextPid) ~> K, for every branch
-  [hs-fire]   (models with a rendezvous channel) the sender's branch becomes @[ # true ~> K ],
-              the receiver's #toss(pid) ~> #recvMsg(...) ~> K or #recvMsg(...) ~> K
-  [rel] [toss1] [toss2] [break] [break-prop] and the assign, send, recv and recvMsg rules
-        on #rel, #toss, break, #assign, #send, #recv, #recvMsg at the head
+Usage:
+    gen_promela_props.py gen <tag> <bench> <arm>
+    gen_promela_props.py sizes [BENCH ...] [--arms ARM ...]
+    gen_promela_props.py check [BENCH ...] [--arms ARM ...] [--cap N]
 
-Guards are not evaluated: every branch is followed, so an item the model never reaches may be
-listed. What is known only at run time -- the value an assignment stores, the channel a name
-stands for, the message received, the pid a lock is tossed back to -- is a variable of the
-item, and a proposition holds when a computation matches its item. No state of the model is
-built and no rule is applied; split, load, effect and prefix are reduced in Maude. Rules of
-process creation and declarations (#run, #init, goto with a goto map, ...) are not covered:
-the generator stops when a computation starts with one of them.
+The command gen writes the lists of one arm, and sizes prints how long the lists are. The
+command check tests whether the lists cover every computation found by enumerating up to N
+states of the model; it needs an experiment driver that is not part of the repository.
 
-Arms and lists. execL: execP(l, *) for every rule label l. execK<n>: that and execAt(i) for
-the items of the acting process. kpre<n>, kitem<n>: kAt(i) for the items of every process, as
-the processes are written (names of single processes occur in the items).
+Arguments:
+    tag: Folder for the files, under the output folder.
+    bench: dining, filter, qlock, onethirdrule, chan or bakery for a two-process model of
+        benchmarks-promela, or <family>-<n> for a model of gen_promela_bench.py.
+    arm: Kind of list. A number <n> is the number of leading items that are compared.
+        execL: The rule applied last.
+        execK<n>: The rule applied last, and the computation it was applied to.
+        kpre<n>: The computations of single processes, next to the propositions of the model.
+        kitem<n>: The computations of single processes, next to the goal alone.
+        krole<n>: Whether some process is at a position of its program. Processes whose
+            programs differ only in names and numbers share their positions.
+        kroleq<n>: Also whether at least two processes, and whether all of them, are there.
+        khead<n>: As krole<n>, without what follows the first statement of a branch.
+        klabel<n>: As krole<n>, with the rules that can act next as positions.
+        focus<k>: The positions of each process 0 to k - 1, and as kroleq1 for the others.
 
-Role lists (arms krole<n>, kroleq<n>, khead<n>, klabel<n>). Processes whose texts differ only
-in names and numbers are instances of one template: the positions where they differ are the
-roles, numbered in order of first occurrence. The closure of the template gives positions,
-and rSome(j) says that some process is at position j of its own instance of the template. It
-mentions no process and no name of a single process, so the list is the same for every number
-of processes as long as the template is. kroleq<n> adds rTwo(j), at least two processes, and
-rAll(j), all of them. khead<n>: positions that differ only in what follows the head statement
-of a loaded branch are one position. klabel<n>: a position is a rule label, and a process is at
-it when that rule acts on its computation.
+Environment:
+    AGCEL_EXT_OUT: Output folder, out/ext by default.
 
-Focus lists (arm focus<k>). The processes with pids 0 .. k-1 are focus processes (focusIds):
-rFoc(p, j) says that focus process p is at position j of its own instance of the template, for
-each focus pid and each position; rSomeNF(j), rTwoNF(j) and rAllNF(j) are rSome, rTwo and rAll
-over the other processes only. The positions are those of krole1 (propKsize 1). The list names
-the focus pids and no other process, so it is the same for every number of processes greater
-than k as long as the template is.
-
-The propositions (kAt, execAt, rSome, rTwo, rAll, rFoc, rSomeNF, rTwoNF, rAllNF) are defined in
-semantics/promela-agcel.maude over kItem, xItem and rItem; the module ARM-PROPS written here gives
-those three their equations, one per item, and the lists.
-
-  gen_promela_props.py gen <tag> <bench> <arm>      write models/<bench>_<arm>.props.maude (+ .json)
-  gen_promela_props.py sizes [BENCH ...] [--arms ARM ...]     inputs and list sizes per model
-  gen_promela_props.py check [BENCH ...] [--arms ARM ...] [--cap N]
-        coverage of the generated lists by what an enumeration of the model finds (the
-        reference: collect_props() of the driver; for role arms an enumeration that keeps the
-        pid). The enumeration is never used to produce a list. For role arms also whether the
-        vocabulary of a family is the same for every size given. Exit 1 on a failure.
-
-gen and sizes need only this script, gen_promela_bench.py and gen_promela_act.py: the module a
-job runs over a benchmark and an arm (wrapper(), parse_arm(), graph_of(), props_file()) is built
-here and used by the experiment driver too. check needs scripts/run_extended_exp.py, whose
-collect_props() and explore() are the reference enumeration; that operations script is kept in
-local working trees only, and check says so when it is missing.
+Files written by gen, under <output folder>/<tag>:
+    models/<bench>_<arm>.props.maude: The lists, as a module ARM-PROPS.
+    models/<bench>_<arm>.props.maude.json: Their sizes and a description of the input.
+    models/<bench>-analysis.maude: The model, if it is generated.
+    wrappers/<bench>_<arm>.collect.maude: The module from which the lists are generated.
 """
+
 import argparse, hashlib, json, os, re, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -97,11 +76,20 @@ endm
 
 
 def parse_arm(arm):
-    """-> dict(obs, focus, hook, act, ksize, lists, goal_only): the observation module (None when
-    the arm writes its own obs over `lists`), the focus ids (None: plain), whether the
-    action-binding hook is on, whether the action-recording semantics is used, propKsize (None:
-    not set), the generated proposition lists, and whether the observation is the goal and those
-    lists alone (otherwise they are added to pidObs ; plainProps)"""
+    """Return the settings of an arm as a dict.
+
+    Returns:
+        obs: Module that defines the observation, or None if it consists of the generated lists.
+        focus: List of focus pids, or None if the observation is MODEL-PLAIN.
+        hook: Whether PROMELA-OBS-GEN, the module that binds rules to processes, is included.
+        act: Whether the recording semantics is used.
+        ksize: Value of propKsize, or None.
+        lists: Names of the generated lists in the observation.
+        goal_only: Whether the goal is the only other proposition in the observation.
+
+    Raises:
+        ValueError: If the arm is unknown.
+    """
     hook = not arm.endswith('-nohook')
     a = arm[:-len('-nohook')] if not hook else arm
     std = dict(obs='MODEL-FOCUS', focus=[], hook=False, act=False, ksize=None, lists=[], goal_only=False)
@@ -131,18 +119,27 @@ def parse_arm(arm):
 
 
 def graph_of(arm):
-    """the transition system of an arm: "base" (PROMELA-SEMANTICS) or "act-k<propKsize>" """
+    """Return the name of the transition system of an arm, "base" or "act-k<propKsize>"."""
     p = parse_arm(arm)
     return f"act-k{p['ksize']}" if p['act'] else 'base'
 
 
 def props_file(out, bench, arm):
+    """Return the path of the lists of an arm."""
     return os.path.join(out, 'models', f'{bench}_{arm}.props.maude')
 
 
 def wrapper(out, bench, arm, collect=False):
-    """the module a job runs. With collect, the module from which the propositions of the arm
-    are enumerated: the same transition system, observed without them."""
+    """Write the module that combines a benchmark with an arm, and return its path.
+
+    Lists that do not exist yet are generated first.
+
+    Args:
+        out: Folder of the files.
+        bench: Benchmark name.
+        arm: Arm name.
+        collect: Whether to leave out the generated lists, for the module they are generated from.
+    """
     p = parse_arm(arm)
     path, test, goal = bench_gen.bench_info(out, bench, p['act'])
     focus, lists = p['focus'], [] if collect else p['lists']
@@ -182,7 +179,7 @@ def wrapper(out, bench, arm, collect=False):
 
 
 def need_driver():
-    """the experiment driver: check takes its reference enumeration from there"""
+    """Return the experiment driver that check needs, or exit with a message if it is missing."""
     try:
         import run_extended_exp
     except ModuleNotFoundError as e:
@@ -195,11 +192,13 @@ def need_driver():
 
 
 class Unsupported(Exception):
+    """Signal a computation that the generator does not cover."""
+
     pass
 
 
 def join(items):
-    """the computation with these items, in prefix form"""
+    """Return the computation with the given items as a prefix term."""
     if not items: return '.K'
     s = items[-1]
     for x in reversed(items[:-1]):
@@ -208,6 +207,7 @@ def join(items):
 
 
 def comma(items):
+    """Return the expression list with the given items as a prefix term."""
     if not items: return 'nil'
     s = items[-1]
     for x in reversed(items[:-1]):
@@ -216,15 +216,20 @@ def comma(items):
 
 
 class Closure:
-    """the computations one process can have, from the rules as they act on a computation"""
+    """Compute every computation that a process can reach.
+
+    Args:
+        m: Maude module that includes PROPS-GEN-AUX.
+        next_pid: The nextPid of the initial configuration, as a term.
+        rendezvous: Whether the model has a rendezvous channel.
+    """
 
     def __init__(self, m, next_pid, rendezvous):
         self.m, self.next_pid, self.hs = m, next_pid, rendezvous
         self.cache = {}
 
     def term(self, s):
-        """the term a string stands for, reduced: only then are the arguments of an associative
-        operator (the items of a computation, the branches of a branch set) all at one level"""
+        """Return the reduced Maude term of a string."""
         t = self.m.parseTerm(s)
         if t is None:
             raise ValueError('cannot parse: ' + s[:300])
@@ -234,20 +239,23 @@ class Closure:
     red = term
 
     def items(self, t):
+        """Return the items of a computation as a tuple of strings."""
         s = str(t.symbol())
         if s == '.K': return ()
         if s == '_~>_': return tuple(x.prettyPrint(0) for x in t.arguments())
         return (t.prettyPrint(0),)
 
     def is_true(self, s):
+        """Return whether a Boolean term reduces to true."""
         return self.red(s).prettyPrint(0) == 'true'
 
     def args(self, s):
+        """Return the arguments of a term as strings."""
         t = self.term(s)
         return [x.prettyPrint(0) for x in t.arguments()]
 
     def steps(self, k):
-        """[(rule label, computation after the rule)] for the computation k (a tuple of items)"""
+        """Return (rule label, next computation) for every rule that acts on the computation k."""
         if not k: return []
         head, rest = k[0], list(k[1:])
         sym = str(self.term(head).symbol())
@@ -325,7 +333,7 @@ class Closure:
         return out
 
     def close(self, k0):
-        """{computation: labels of the rules that act on it}, for everything reachable from k0"""
+        """Return a dict from every computation reachable from k0 to the rules that act on it."""
         k0 = tuple(k0)
         if k0 in self.cache: return self.cache[k0]
         seen, todo = {}, [k0]
@@ -339,14 +347,18 @@ class Closure:
         return seen
 
     def prefix(self, k, n):
-        """(prefix form, readable form) of the first n items of k"""
+        """Return the first n items of the computation k in prefix form and in readable form."""
         t = self.red(f'prefix({join(list(k))}, {n})')
         return t.prettyPrint(0), ' '.join(str(t).split())
 
 
 def processes(m):
-    """(pid -> items of its computation, nextPid, whether a name stands for a rendezvous channel)
-    of the initial configuration"""
+    """Return the processes of the initial configuration.
+
+    Returns:
+        A dict from pid to computation, the term of nextPid, and whether the model has a
+        rendezvous channel.
+    """
     t = m.parseTerm('init'); t.reduce()
     procs, npid, hs = {}, None, False
     for cell in list(t.arguments())[0].arguments():
@@ -363,7 +375,10 @@ def processes(m):
 
 
 def tokens(s):
-    """[(kind, text)]: kind 'q' a quoted identifier, 'n' a numeral, '' the text between them"""
+    """Split a term into (kind, text) pairs.
+
+    The kind is "q" for a quoted identifier, "n" for a numeral, and empty for the text between.
+    """
     out, pos = [], 0
     for mt in TOKEN.finditer(s):
         out.append(('', s[pos:mt.start()]))
@@ -374,14 +389,20 @@ def tokens(s):
 
 
 def numeral(n):
+    """Return the prefix form of a natural number."""
     return '0' if n == 0 else 's_(0)' if n == 1 else f's_^{n}(0)'
 
 
 def templates(texts):
-    """the processes as instances of templates. texts: pid -> text of its computation (prefix
-    form). Returns [(template text, {pid: {role token: token of that process}})]: processes whose
-    texts differ only in identifiers and numerals share a template, in which the positions
-    where they differ hold role tokens numbered in order of first occurrence."""
+    """Group processes whose computations differ only in names and numbers.
+
+    Args:
+        texts: Dict from pid to the text of its computation.
+
+    Returns:
+        One (template, roles) for each group. The template has a role token in every place where
+        the processes differ, and roles maps each pid to its own token for every role token.
+    """
     shape = {}
     for pid, s in texts.items():
         tk = tokens(s)
@@ -404,18 +425,18 @@ def templates(texts):
 
 
 def instance(item, sub):
-    """a template item with the role tokens replaced by the tokens of one process"""
+    """Return a template item with its role tokens replaced as in the dict sub."""
     return ''.join(sub.get(x, x) if k else x for k, x in tokens(item))
 
 
 def readable_roles(s):
-    """role tokens of a readable (mixfix) item written as <1>, <2>, ..."""
+    """Return a readable item with its role tokens written as <1>, <2> and so on."""
     s = re.sub(r"'ROLE(\d+)", r'<\1>', s)
     return re.sub(r'\b9000(\d\d)\b', lambda mt: f'<{int(mt.group(1))}>', s)
 
 
 def head_only(c, item):
-    """the item with what follows the head statement of each loaded branch replaced by a variable"""
+    """Return an item with a variable for what follows the first statement of each branch."""
     sym = str(c.term(item).symbol())
     if sym not in (BRANCH, BRANCHES):
         return item
@@ -431,6 +452,14 @@ def head_only(c, item):
 
 
 def item_block(fn, prop, items, about):
+    """Return the lines that define the numbered propositions of a list.
+
+    Args:
+        fn: Maude function that relates a number to its item.
+        prop: Name of the proposition, for the comments.
+        items: Pairs of the prefix form and the readable form of an item.
+        about: Comment lines for the head of the block.
+    """
     L = [''] + [f'  --- {a}' for a in about]
     for i, (item, show) in enumerate(items, 1):
         L += [f'  --- {prop}({i}): {show}', f'  eq {fn}({i}, {item}) = true .']
@@ -438,17 +467,20 @@ def item_block(fn, prop, items, about):
 
 
 def plist(name, prop, n):
+    """Return the lines that define the list called name with prop(1) to prop(n)."""
     return [f'  op {name} : -> PropList .',
             f'  eq {name} = ' + (' ; '.join(f'{prop}({i})' for i in range(1, n + 1)) or 'nil') + ' .']
 
 
 def generate(m, kind, ksize, focus=()):
-    """the lists of an arm. kind: execL | execK | kpre | kitem (the items of each process as it
-    is written), krole | kroleq | khead | klabel (positions of the template) or focus (positions
-    of the template, per focus pid and over the other processes; focus: the focus pids). Returns
-    (text of the module ARM-PROPS, info). The propositions kAt, execAt, rSome, rTwo, rAll, rFoc,
-    rSomeNF, rTwoNF, rAllNF and the functions kItem, xItem, rItem they read are declared in
-    semantics/promela-agcel.maude."""
+    """Return the lists of an arm as a module ARM-PROPS, and a dict that describes them.
+
+    Args:
+        m: Maude module of the model.
+        kind: First part of an arm name with generated lists, as returned by arm_kind.
+        ksize: Number of leading items compared.
+        focus: Focus pids of the kind "focus".
+    """
     import maude
     with tempfile.NamedTemporaryFile('w', suffix='.maude', delete=False) as f:
         f.write(AUX.format(module=str(m)))
@@ -540,7 +572,7 @@ KIND = re.compile(r'(execL)|(execK|kpre|kitem|kroleq|krole|khead|klabel)(\d+)')
 
 
 def arm_kind(arm):
-    """(kind, propKsize) of an arm with generated lists"""
+    """Return the kind and the propKsize of an arm with generated lists."""
     if re.fullmatch(r'focus\d+', arm):
         return 'focus', 1
     mt = KIND.fullmatch(arm)
@@ -549,7 +581,7 @@ def arm_kind(arm):
 
 
 def write(out, bench, arm):
-    """generate the lists of an arm into out/models/<bench>_<arm>.props.maude (+ .json)"""
+    """Write the lists of an arm and return the dict that describes them."""
     import maude
     maude.init(advise=False)
     maude.load(wrapper(out, bench, arm, collect=True))
@@ -583,7 +615,10 @@ endm
 
 
 def check(benches, arms, cap):
-    "coverage of the generated lists by the reference enumeration; role vocabularies across sizes"
+    """Print the coverage of the lists, and return whether they cover every enumerated computation.
+
+    For role lists it also prints whether the sizes of a family share their vocabulary.
+    """
     need_driver()
     ok, vocab = True, {}
     for b in benches:
@@ -613,7 +648,7 @@ def check(benches, arms, cap):
 
 
 def check1(bench, arm, cap):
-    "one model and arm: the generated lists against what an enumeration of the model finds"
+    """Print the coverage of the lists of one benchmark and arm as JSON."""
     import maude
     drv = need_driver()
     kind, ksize = arm_kind(arm)
@@ -633,7 +668,7 @@ def check1(bench, arm, cap):
             used.update(hit)
             if not hit: miss.append(' '.join(show.split())[:240])
         if kind in ('execL', 'execK', 'kpre', 'kitem'):
-            # the reference is collect_props() of the driver, run in a process of its own
+            # the reference enumeration runs in a process of its own
             r = subprocess.run([sys.executable, os.path.join(HERE, 'run_extended_exp.py'), 'props', 'ref', bench, arm,
                                 '--cap', str(cap), '--walks', '0'], capture_output=True, text=True,
                                env=dict(os.environ, AGCEL_EXT_OUT=work, PYTHONDONTWRITEBYTECODE='1'))
@@ -692,7 +727,7 @@ def check1(bench, arm, cap):
 
 
 def sizes(benches, arms):
-    "the inputs and the list sizes of the generator, per model (no enumeration)"
+    """Print the input and the list sizes of every benchmark."""
     for b in benches:
         row = []
         for arm in arms:
@@ -711,6 +746,7 @@ def sizes(benches, arms):
 
 
 def main():
+    """Run the command given on the command line."""
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest='cmd', required=True)
     g = sp.add_parser('gen'); g.add_argument('tag'); g.add_argument('bench'); g.add_argument('arm')

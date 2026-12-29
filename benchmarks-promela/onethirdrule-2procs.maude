@@ -1,7 +1,9 @@
 *** One-Third-Rule consensus, 2 processes (hand-built post-INIT [...]; shared-memory round).
 *** Property: agreement -- no two processes decide different values.
 *** Expected: disagree => No solution ; bothDecided => solution (reachability control).
-*** Backend: barrier via per-proc flags (no atomic{} => [loose]-robust); 1 round, decide=adopt-min; abstraction NOT validated against benchmarks/onethirdrule/.
+*** A single round: each process publishes its value, waits for both values, adopts the minimum
+*** and decides. This is a separate model from benchmarks/onethirdrule/, where processes exchange
+*** messages, decide by a vote threshold and can go through several rounds.
 
 load ../semantics/promela-semantics.maude .
 

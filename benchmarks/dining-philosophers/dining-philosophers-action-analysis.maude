@@ -5,7 +5,7 @@ load dining-philosophers-analysis .
 --- shared action-recording base: State = Top = Conf x Action. Enabled predicates
 --- are delegated through the {_|_} wrapper; execP observes the recorded action.
 --- No obs here; the two obs variants (enabled-only / enabled+execP) live in the
---- ACTION-ENABLED and ACTION-EXECP modules for the E2 comparison.
+--- ACTION-ENABLED and ACTION-EXECP modules.
 mod ACTION-BASE is
   pr N-DINING-PHILOSOPHERS2 .
   pr DP-PREDS .
@@ -44,14 +44,14 @@ mod ACTION-BASE is
   eq < FV , (P : B) , FV' > |= P = B .
 endm
 
---- E2 arm A: enabled predicates only (action recorded but not observed)
+--- enabled predicates only (action recorded but not observed)
 mod ACTION-ENABLED is
   pr ACTION-BASE .
   var S : State .
   eq obs(S) = < obsUpto(S, enabledProps) > .
 endm
 
---- E2 arm B: enabled predicates + execP action propositions
+--- enabled predicates + execP action propositions
 mod ACTION-EXECP is
   pr ACTION-BASE .
   var S : State .

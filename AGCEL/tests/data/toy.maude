@@ -1,0 +1,64 @@
+--- A toy run module for the tests of AGCEL/tests, with the operators MaudeEnv needs.
+--- Graph: init A; rule r1 at A has the successor list [B, B, C] (two matches of the token t give the same state);
+--- rule r2 at A goes to the dead end D; one rule r3 goes from B to the goal state G and from C to D; obs(B) = obs(C).
+--- G2 = [g2 | nil] is a goal state at which r3 still applies (to D); it is not reachable from A.
+mod TOY is
+  pr QID . pr FLOAT . pr BOOL . pr INT .
+  sorts Loc Mid Tok TList State Prop Univ MDPState FeatVec MDPActBinding? MDPActBindings MDPAct .
+  subsort Tok < TList .
+  subsort Mid < Loc .
+  subsort MDPActBinding? < MDPActBindings .
+  ops a d g : -> Loc [ctor] .
+  ops b c g2 : -> Mid [ctor] .
+  ops t u : -> Tok [ctor] .
+  op nil : -> TList [ctor] .
+  op __ : TList TList -> TList [ctor assoc id: nil] .
+  op [_|_] : Loc TList -> State [ctor] .
+  op init : -> State .
+  eq init = [a | t t u] .
+  op h : Tok -> Loc .
+  eq h(t) = b .
+  eq h(u) = c .
+  op k : Mid -> Loc .
+  eq k(b) = g .
+  eq k(c) = d .
+  eq k(g2) = d .
+  vars L L1 L2 : TList . var X : Tok . var S : State . var M : Mid .
+  rl [r1] : [a | L1 X L2] => [h(X) | nil] .
+  rl [r2] : [a | X L] => [d | nil] .
+  rl [r3] : [M | L] => [k(M) | nil] .
+  --- propositions, observation and reward
+  ops atA mid atD goalp : -> Prop [ctor] .
+  op _|=_ : State Prop -> Bool [frozen] .
+  eq [a | L] |= atA = true .
+  eq [b | L] |= mid = true .
+  eq [c | L] |= mid = true .
+  eq [d | L] |= atD = true .
+  eq [g | L] |= goalp = true .
+  eq [g2 | L] |= goalp = true .
+  eq S |= P:Prop = false [owise] .
+  op <_> : FeatVec -> MDPState [ctor] .
+  op none : -> FeatVec [ctor] .
+  op _:_ : Prop Bool -> FeatVec [ctor prec 30] .
+  op _,_ : FeatVec FeatVec -> FeatVec [ctor assoc id: none prec 40] .
+  op obs : State -> MDPState .
+  eq obs(S) = < atA : (S |= atA), mid : (S |= mid), atD : (S |= atD), goalp : (S |= goalp) > .
+  op reward : MDPState -> Float .
+  eq reward(< F1:FeatVec, goalp : true, F2:FeatVec >) = 1.0 .
+  eq reward(M:MDPState) = 0.0 [owise] .
+  --- action observation terms: 'label { obs('label, 'var, data(value)) ; ... }
+  op data : TList -> Univ [ctor] .
+  op data : Loc -> Univ [ctor] .
+  op obs : Qid Qid Univ -> MDPActBinding? [ctor] .
+  op nob : -> MDPActBinding? [ctor] .
+  op _;_ : MDPActBindings MDPActBindings -> MDPActBindings [ctor assoc comm id: nob] .
+  op _{_} : Qid MDPActBindings -> MDPAct [ctor] .
+  --- stage of a ground state for the waypoint policy (0 .. goalMax; goalMax is the goal)
+  op goalMax : -> Int .
+  eq goalMax = 2 .
+  op goalProgress : State -> Int .
+  eq goalProgress([b | L]) = 1 .
+  eq goalProgress([c | L]) = 1 .
+  eq goalProgress([g | L]) = 2 .
+  eq goalProgress(S) = 0 [owise] .
+endm

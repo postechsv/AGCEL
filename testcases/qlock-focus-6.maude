@@ -1,5 +1,5 @@
---- load ../benchmarks/qlock-analysis .
-load ../benchmarks/qlock-focus-analysis .
+--- load ../benchmarks/qlock/qlock-analysis .
+load ../benchmarks/qlock/qlock-focus-analysis .
 
 mod QLOCK-INIT6 is
   pr MODEL .

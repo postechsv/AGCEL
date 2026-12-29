@@ -125,6 +125,6 @@ mod DINING-PHILOSOPHERS-TEST is
   --- eq #N = 6 .
 endm
 
---- focusIds is defined in thin modules: dining-philosophers-focus-mt.maude
---- for no-focus, dining-philosophers-focus-12.maude for focus on ids 1,2.
+--- focusIds has no value in this file. focus-mt.maude sets it to mt (no focus) and
+--- focus-12.maude to 1, 2. The testcases set focusIds themselves.
 --- search [1] init =>* C:Conf such that C:Conf |= deadlock = true .

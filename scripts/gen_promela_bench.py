@@ -1,27 +1,28 @@
 #!/usr/bin/env python3
-"""Generate N-process PROMELA analysis files in the layout of benchmarks-promela/*-analysis.maude
-(modules MODEL, MODEL-PLAIN, MODEL-FOCUS and a *-PROMELA-TEST module with init and goal).
+"""Generate PROMELA models in Maude for a given number of processes.
 
-Families (FAMILY: test module, goal):
-  qlock         FIFO-queue mutex; goal someInCS
-  dining        philosopher i takes fork i, then fork (i+1) mod N; goal deadlock (every process blocked)
-  filter        filter lock with N-1 levels; goal someInCS
-  onethirdrule  one round: send, wait for all N arrivals, adopt the minimum, decide; goal allDecided
-  exfourc       Holzmann's exercise ex.4c, a faulty mutual exclusion algorithm from the literature;
-                goal twoInCS (the assertion of the original fails); exfourc-<n>.shaped adds a second
-                reward for learning from goalProgress, in a file of its own
+Usage:
+    gen_promela_bench.py <family> <n> <out.maude>
 
-For N = 2, qlock, dining and onethirdrule are the hand-written benchmarks; filter is the same
-algorithm in level/victim form (Peterson's flag/turn form in filter-analysis.maude).
-The vocabulary follows the hand-written files: one varEq per non-zero value of each shared
-variable, the per-process predicates of the family, allDone and the goal; pidProps lists
-assignP for every variable, sendP/recvP for every channel, and locked.
+Arguments:
+    family: Algorithm of the model.
+        qlock: Mutual exclusion with a queue; the goal someInCS is a process in its critical
+            section.
+        dining: Dining philosophers; the goal deadlock is a state where every process is
+            blocked.
+        filter: Filter lock with n - 1 levels; the goal is someInCS.
+        onethirdrule: One round of the One-Third-Rule consensus; the goal allDecided is a
+            state where every process has decided.
+        exfourc: Faulty mutual exclusion algorithm, exercise 4.c of the Spin exercises by
+            Holzmann; the goal twoInCS is two processes in their critical sections.
+    n: Number of processes, at least 2.
+    out.maude: File to write; it loads the semantics by the absolute path of this repository.
 
-  gen_promela_bench.py <family> <n> <out.maude>
-
-Also the table of the hand-written two-process benchmarks (BENCH) and bench_info(): the analysis
-file, TEST module and goal of any benchmark name, a generated model written under <out>/models.
+The file has the modules MODEL, MODEL-PLAIN and MODEL-FOCUS, which define the propositions and
+two observations, and a module with init and goal. For qlock and filter it also has a module
+with the goal twoInCS.
 """
+
 import os, sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -63,24 +64,27 @@ endm
 
 
 def procs(n):
+    """Return the process cells of the initial configuration."""
     return '\n'.join(f"      proc(pid({i}) name('P{i}) k( body{i} ~> .K ) local(nil) env(env{i}))" for i in range(n))
 
 
 def envs(n):
+    """Return the declarations of one environment for each process."""
     return '\n'.join(f'  op env{i} : -> Map{{PROMELA-LVal, PROMELA-Ref}} .\n  eq env{i} = env .' for i in range(n))
 
 
 def ids(n):
+    """Return the pids 0 to n - 1 as text."""
     return ' '.join(map(str, range(n)))
 
 
 def conj(xs):
+    """Return the conjunction of the PROMELA expressions xs."""
     return xs[0] if len(xs) == 1 else '(' + ' && '.join(xs) + ')'
 
 
 # Progress toward the goal, declared next to it: goalProgress(S) is in 0 .. goalMax and equals
-# goalMax exactly in the goal states. A search that is being watched reports the best value it
-# has seen; it is not part of any observation.
+# goalMax exactly in the goal states. It is not part of any observation.
 PROGRESS = '''
   --- progress toward the goal: 0 .. goalMax, goalMax exactly in the goal states
   op goalProgress : State -> Nat .
@@ -93,7 +97,7 @@ PROGRESS = '''
 
 
 def count(props):
-    """the number of the propositions that hold in GP-S, as a term"""
+    """Return a Maude term for the number of propositions in props that hold in GP-S."""
     t = '0'
     for q in reversed(props):
         t = f'cnt(GP-S |= {q}, {t})'
@@ -101,7 +105,12 @@ def count(props):
 
 
 def steps(cases, last='0'):
-    """nested if: the value of the first case whose condition holds"""
+    """Return a nested if term with the value of the first case whose condition holds.
+
+    Args:
+        cases: Pairs of a condition and its value.
+        last: Value when no condition holds.
+    """
     t = last
     for cond, val in reversed(cases):
         t = f'if {cond} then {val} else {t} fi'
@@ -109,18 +118,38 @@ def steps(cases, last='0'):
 
 
 def progress(kmax, term, extra=''):
+    """Return the declarations of goalProgress and goalMax.
+
+    Args:
+        kmax: Value of goalMax.
+        term: Term for the progress of the state GP-S.
+        extra: Further declarations that term needs.
+    """
     return PROGRESS + extra + f'  eq goalMax = {kmax} .\n  eq goalProgress(GP-S) = {term} .\n'
 
 
 def pairs_prop(name, locs):
-    """the proposition `name`: at least two of the store locations hold 1"""
+    """Return a proposition that holds when at least two of the store locations are 1.
+
+    Args:
+        name: Name of the proposition.
+        locs: Store locations.
+    """
     eqs = [f'  eq ([ store(({a} |-> # 1, {b} |-> # 1, STR)) CFG ]) |= {name} = true .'
            for i, a in enumerate(locs) for b in locs[i + 1:]]
     return f'  op {name} : -> Prop [ctor] .\n' + '\n'.join(eqs) + f'\n  eq S |= {name} = false [owise] .\n'
 
 
 def variant(text, test, name, goal, prog):
-    """the analysis file with a copy of its TEST module under another goal and progress measure"""
+    """Return text with a copy of one of its modules that has another goal.
+
+    Args:
+        text: Text of a generated file.
+        test: Name of the module to copy.
+        name: Name of the copy.
+        goal: Goal of the copy.
+        prog: Declarations of its progress measure, as returned by progress.
+    """
     i = text.index(f'mod {test} is')
     j = text.index('\nendm', i) + len('\nendm\n')
     blk = text[i:j].replace(f'mod {test} is', f'mod {name} is', 1)
@@ -136,6 +165,7 @@ QUEUED = '''  op queued : State -> Bool .
 
 
 def qlock(n):
+    """Return the file for n processes that share a queue lock."""
     locs = ', '.join(f"(lval('in{i}, 0) |-> loc({i}))" for i in range(n))
     goal = '\n'.join(f'  eq ([ store(({i} |-> # 1, STR)) CFG ]) |= someInCS = true .' for i in range(n))
     plain = ' ; '.join([f"varEq('in{i}, {i}, 1)" for i in range(n)] + ['allDone', 'someInCS'])
@@ -202,6 +232,7 @@ endm
 
 
 def dining(n):
+    """Return the file for n dining philosophers."""
     env = ', '.join([f"(lval('fork{i}, 0) |-> loc({i}))" for i in range(n)]
                     + [f"(lval('eat{i}, 0) |-> loc({n + i}))" for i in range(n)])
     preds = []
@@ -305,6 +336,7 @@ endm
 
 
 def filt(n):
+    """Return the file for n processes that share a filter lock."""
     lv = {f'level{i}': i for i in range(n)}
     vi = {f'victim{L}': n + L - 1 for L in range(1, n)}
     inn = {f'in{i}': 2 * n - 1 + i for i in range(n)}
@@ -384,6 +416,7 @@ endm
 
 
 def onethirdrule(n):
+    """Return the file for one round of the One-Third-Rule with n processes."""
     names = ([f'val{i}' for i in range(n)] + [f'sent{i}' for i in range(n)] + [f'arr{i}' for i in range(n)]
              + [f'decided{i}' for i in range(n)])
     loc = {k: j for j, k in enumerate(names)}
@@ -492,8 +525,8 @@ EX4C = """\
 
 # exfourc-<n>.shaped: the same model and goal, and a second reward for learning, shapedReward(S), a
 # function of goalProgress only: 1.0 at the goal (the reward of the model there), SHAPED_FRACTION when
-# goalProgress = 1 (one process in its critical section), 0.0 otherwise. reward(...) of the model is not
-# changed; the driver hands shapedReward of the state reached to the learner when the module defines it.
+# goalProgress = 1 (one process in its critical section), 0.0 otherwise. reward(...) of the model is the
+# same as in exfourc-<n>, and MaudeEnv reads only reward(...).
 SHAPED_FRACTION = '0.01'   # with discount 0.95, collecting it at every step forever is worth at most 0.01 / 0.05 = 0.2 < 1.0
 SHAPED = f'''
   --- the reward the learner receives in this variant: a function of goalProgress only, monotone,
@@ -508,8 +541,7 @@ SHAPED = f'''
 
 
 def exfourc_shaped(n):
-    """the text of exfourc-<n>.shaped: the model of exfourc(n) unchanged, and the module
-    EXFOURC-PROMELA-SHAPED, a copy of EXFOURC-PROMELA-TEST with shapedReward"""
+    """Return the file of exfourc with a module that also defines shapedReward."""
     head = (f'*** exfourc-{n}.shaped: the model below is exfourc-{n} unchanged; the module EXFOURC-PROMELA-SHAPED at the end\n'
             f'*** adds the reward the learner receives, shapedReward(S) = 1.0 when goalProgress(S) = 2 (the goal twoInCS,\n'
             f'*** where reward(...) of the model is 1.0 too), {SHAPED_FRACTION} when goalProgress(S) = 1, 0.0 otherwise.\n')
@@ -522,6 +554,7 @@ SEPARATE = {('exfourc', 'shaped'): exfourc_shaped}
 
 
 def exfourc(n):
+    """Return the file for exercise 4.c with n processes."""
     vs = {'cnt': 0, 'x': 1, 'y': 2, 'z': 3}   # in declaration order; me of process i is local, at 4 + i
     env = ', '.join(f"(lval('{k}, 0) |-> loc({v}))" for k, v in vs.items())
     ins = '\n'.join(f'  eq ([ store((0 |-> # {v}, STR)) CFG ]) |= someInCS = true .' for v in range(1, n + 1))
@@ -642,6 +675,11 @@ GEN = {'qlock': qlock, 'dining': dining, 'filter': filt, 'onethirdrule': onethir
 
 
 def generate(family, n):
+    """Return the file for a family and a number of processes.
+
+    Raises:
+        ValueError: If the family is unknown or n is less than 2.
+    """
     if family not in GEN:
         raise ValueError(f'unknown family {family!r}; one of {sorted(GEN)}')
     if n < 2:
@@ -650,7 +688,7 @@ def generate(family, n):
 
 
 def write_if_changed(path, text):
-    """atomic write, so that a job never loads a half-written file"""
+    """Write text to a file unless it holds that text, replacing the file in one step."""
     if os.path.exists(path) and open(path).read() == text:
         return
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -661,8 +699,17 @@ def write_if_changed(path, text):
 
 
 def bench_info(out, bench, act=False):
-    """(analysis file, TEST module, goal prop); a generated model, and the variant of a model
-    over the action-recording semantics, are written under out/models"""
+    """Return the analysis file, the module with init and goal, and the goal of a benchmark.
+
+    Args:
+        out: Folder in which generated files are written, under models/.
+        bench: Key of BENCH for a two-process model of benchmarks-promela, <family>-<n> for a
+            generated model, or <family>-<n>.<variant> for a key of VARIANT.
+        act: Whether to write and return the file over the recording semantics.
+
+    Raises:
+        ValueError: If the benchmark is unknown.
+    """
     if bench in BENCH:
         stem, test, goal = BENCH[bench]
         path = os.path.join(BP, f'{stem}-analysis.maude')

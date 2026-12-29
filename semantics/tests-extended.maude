@@ -4,9 +4,6 @@
 *** Builds on tests.maude with scenarios drawn from the bakery, qlock, and
 *** filter case studies. Focus: control flow, multi-step interactions, and
 *** mutual-exclusion patterns.
-***
-*** Task 4 migration: surface syntax updated to the new multiset configuration
-*** and the `#_` Value wrapper convention. Test logic unchanged.
 *** =============================================================================
 
 load promela-semantics.maude .

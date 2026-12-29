@@ -1,5 +1,5 @@
-load ../benchmarks/filter-analysis .
---- load ../benchmarks/filter-focus-analysis .
+load ../benchmarks/filter/filter-analysis .
+--- load ../benchmarks/filter/filter-focus-analysis .
 
 mod FILTER-INIT2 is
   pr MODEL .
@@ -7,7 +7,7 @@ mod FILTER-INIT2 is
   eq goal = twoCrits .
   
   op init : -> Conf .
-  eq init = vict(1,0) ; proc(1, 0, on) proc(2, 0, on) . --- FIXME: safe(no sol). why?
+  eq init = vict(1,0) ; proc(1, 0, on) proc(2, 0, on) .
   eq @NL = 1 .
 endm
 
