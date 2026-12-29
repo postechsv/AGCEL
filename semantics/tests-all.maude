@@ -15,12 +15,8 @@ load promela-semantics.maude .
 *** Task 4 migration: surface syntax updated to the new multiset configuration
 *** and the `#_` Value wrapper convention. Test logic unchanged.
 ***
-*** Reviewed restructure: backend split across five files (load chain
-*** promela-syntax -> k-prelude -> promela-config -> promela-functions ->
-*** promela-semantics). Item 1 collapsed the nested-cell sorts into the general
-*** KConfig scheme, so an empty cell-multiset is `none`; the only test surface
-*** that changed is the empty proctypes literal -> proctypes(none). Baseline
-*** preserved: 28 result lines.
+*** An empty multiset of cells is written `none`, for example proctypes(none).
+*** The commands taken from tests.maude print 28 results.
 *** =============================================================================
 
 
