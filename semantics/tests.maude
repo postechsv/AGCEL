@@ -4,9 +4,6 @@
 *** Each test prints a result. Compare to the comment "Expect" before each.
 *** Run: maude -no-banner tests.maude
 ***
-*** Task 4 migration: surface syntax updated to the new multiset configuration
-*** and the `#_` Value wrapper convention. Test logic unchanged.
-***
 *** An empty multiset of cells is written `none`, for example proctypes(none).
 *** The commands of this file print 28 results.
 *** =============================================================================

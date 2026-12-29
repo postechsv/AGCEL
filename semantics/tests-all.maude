@@ -1,6 +1,6 @@
 *** =============================================================================
 *** TESTS-ALL.MAUDE — consolidated + extended coverage
-*** Part 1: migrated from tests.maude / tests-extended.maude (current config).
+*** Part 1: the tests of tests.maude and tests-extended.maude.
 *** Part 2: new tests, one per rule uncovered by Part 1.
 *** =============================================================================
 
@@ -11,9 +11,6 @@ load promela-semantics.maude .
 *** =============================================================================
 *** Each test prints a result. Compare to the comment "Expect" before each.
 *** Run: maude -no-banner tests.maude
-***
-*** Task 4 migration: surface syntax updated to the new multiset configuration
-*** and the `#_` Value wrapper convention. Test logic unchanged.
 ***
 *** An empty multiset of cells is written `none`, for example proctypes(none).
 *** The commands taken from tests.maude print 28 results.
@@ -204,9 +201,6 @@ rew [1] in PROMELA-SEMANTICS :
 *** Builds on tests.maude with scenarios drawn from the bakery, qlock, and
 *** filter case studies. Focus: control flow, multi-step interactions, and
 *** mutual-exclusion patterns.
-***
-*** Task 4 migration: surface syntax updated to the new multiset configuration
-*** and the `#_` Value wrapper convention. Test logic unchanged.
 *** =============================================================================
 
 
